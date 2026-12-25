@@ -1,0 +1,25 @@
+{
+  "name": "Maharaj Games",
+  "short_name": "Maharaj Games",
+  "description": "Maharaj Games — Live 24-hour WinGo, K3, 5D, TrxWinGo, Kerala Lotteries, Aviator, Mines, Plinko, Coin Flip, Dice, Limbo, HiLo, Invite Wheel, and VIP Club.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFF7ED",
+  "theme_color": "#F97316",
+  "icons": [
+    {
+      "src": "/assets/aistudio/IMG_20261224_132103_927_782df3c3.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/assets/aistudio/IMG_20261224_132103_927_782df3c3.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}
