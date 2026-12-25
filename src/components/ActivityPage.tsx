@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Award,
-  Calendar,
   CalendarCheck2,
   CheckCircle2,
   Clock,
@@ -33,6 +32,13 @@ import {
   UserProfile,
 } from '../types';
 import { InstallGuideModal, useAppDownload } from './DownloadAppBar';
+import { DEPOSIT_BONUS_TIERS } from '../utils/depositBonus';
+import promoDepositBonusImg from '../assets/images/promo_deposit_bonus_1798157273246.jpg';
+import appLaunchBannerImg from '../assets/images/maharaj_app_launch_banner_1798171906097.jpg';
+import promoVipClubImg from '../assets/images/promo_vip_club_1798172624310.jpg';
+import promoWingo1mDarkImg from '../assets/images/promo_wingo_1m_dark_1798172625459.jpg';
+import promoCreativeVideoImg from '../assets/images/promo_creative_video_1798172624732.jpg';
+import promoGiftCodesImg from '../assets/images/promo_gift_codes_1798172625782.jpg';
 
 interface ActivityPageProps {
   user: UserProfile;
@@ -65,9 +71,11 @@ type PromoView =
   | 'video_agency';
 
 const PROMO_AVIATOR_IMG = '/src/assets/images/promo_aviator_challenge_1798157272433.jpg';
-const PROMO_APP_LAUNCH_IMG = '/src/assets/images/promo_app_launched_1798157274634.jpg';
+const PROMO_APP_LAUNCH_IMG = appLaunchBannerImg;
 const PROMO_SUPER_JACKPOT_IMG = '/src/assets/images/promo_super_jackpot_1798157273778.jpg';
-const PROMO_DEPOSIT_BONUS_IMG = '/src/assets/images/promo_deposit_bonus_1798157273246.jpg';
+const PROMO_DEPOSIT_BONUS_IMG = promoDepositBonusImg;
+const DEFAULT_ANDROID_APK_URL =
+  'https://github.com/rahulputhukkattil06-max/Nexavip/releases/latest/download/MaharajGames.apk';
 
 const PILOT_CHALLENGE_TIERS = [
   { mult: '15X', bet100: 50, bet500: 300 },
@@ -477,7 +485,7 @@ export function ActivityPage({
             </button>
           </div>
 
-          {/* 2 Feature Cards: Invitation Bonus & Weekly Card */}
+          {/* 2 Feature Cards: Invitation Bonus & Gift Codes */}
           <div className="grid grid-cols-2 gap-3.5">
             <button
               type="button"
@@ -498,23 +506,31 @@ export function ActivityPage({
 
             <button
               type="button"
-              onClick={() => setSubView('weekly_card')}
-              className="rounded-2xl overflow-hidden bg-white border border-slate-200 hover:border-[#F97316] text-left cursor-pointer shadow-sm"
+              onClick={() => onNavigatePage('gifts')}
+              className="group relative rounded-2xl overflow-hidden bg-[#06281E] border border-emerald-400/40 hover:border-amber-300 text-left cursor-pointer shadow-md"
             >
-              <div className="h-24 bg-gradient-to-br from-[#0F172A] to-[#EA580C] flex flex-col items-center justify-center text-white px-3 text-center">
-                <Calendar className="w-8 h-8 mb-1 text-amber-300" />
-                <span className="text-xs font-extrabold">Daily Claim · 7 Days</span>
+              <div className="relative h-24 overflow-hidden">
+                <img
+                  src={promoGiftCodesImg}
+                  alt="Gift Codes"
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                />
+                <div className="absolute inset-0 bg-gradient-to-r from-[#041D16]/90 via-[#041D16]/50 to-transparent" />
+                <div className="absolute inset-0 p-3 flex flex-col justify-center text-white">
+                  <Gift className="w-6 h-6 mb-1 text-amber-300" />
+                  <span className="text-xs font-extrabold text-amber-200">Instant Bonus</span>
+                </div>
               </div>
-              <div className="p-3.5 space-y-1">
-                <div className="text-sm font-bold text-slate-900">Weekly Card</div>
-                <div className="text-[11px] text-slate-500 leading-snug">
-                  Activate ₹300 / ₹1,000 / ₹3,000 pass for ₹6–₹66 daily cash
+              <div className="p-3.5 space-y-1 bg-gradient-to-r from-[#05241B] to-[#0A3A2B]">
+                <div className="text-sm font-bold text-white">Gift Codes</div>
+                <div className="text-[11px] text-emerald-100/80 leading-snug">
+                  Redeem official gift codes for instant bonus credit
                 </div>
               </div>
             </button>
           </div>
 
-          {/* Sleek Compact Promotion Posters */}
+          {/* Full-Width Matching Promotion Posters — Distinct Rich Themes */}
           <div className="space-y-3">
             {[
               {
@@ -525,15 +541,21 @@ export function ActivityPage({
                 highlight: 'Up to ₹20,000',
                 overlayClass: 'from-black/85 via-red-950/55 to-transparent',
                 accentText: 'text-amber-300',
+                cardClass: 'bg-[#1D0709] border-red-500/35 hover:border-amber-400',
+                footerClass: 'bg-[#290B0E] text-red-100/90',
+                ctaClass: 'text-amber-300',
               },
               {
                 key: 'app_launched' as const,
                 image: PROMO_APP_LAUNCH_IMG,
-                title: 'Maharaj Games App Launched',
-                subtitle: 'Official Android & Home Screen app is live for smoother gameplay',
-                highlight: 'Download Now',
-                overlayClass: 'from-[#061327]/90 via-[#0B1B34]/60 to-transparent',
-                accentText: 'text-sky-300',
+                title: 'GRAND LAUNCH — Maharaj Games App',
+                subtitle: 'Official Android APK is live! Tap to download now',
+                highlight: 'Download APK',
+                overlayClass: 'from-[#3B060B]/85 via-[#3B060B]/35 to-transparent',
+                accentText: 'text-amber-300',
+                cardClass: 'bg-[#2B0609] border-amber-400/40 hover:border-amber-300',
+                footerClass: 'bg-[#3D0D12] text-amber-100/90',
+                ctaClass: 'text-amber-300',
               },
               {
                 key: 'deposit_tiers' as const,
@@ -543,6 +565,9 @@ export function ActivityPage({
                 highlight: 'Up to +₹1,250',
                 overlayClass: 'from-black/85 via-emerald-950/50 to-transparent',
                 accentText: 'text-amber-300',
+                cardClass: 'bg-[#071E17] border-emerald-500/35 hover:border-amber-300',
+                footerClass: 'bg-[#0B2B21] text-emerald-100/90',
+                ctaClass: 'text-amber-300',
               },
               {
                 key: 'super_jackpot' as const,
@@ -552,112 +577,104 @@ export function ActivityPage({
                 highlight: 'Up to ₹500',
                 overlayClass: 'from-[#7C2D12]/90 via-[#9A3412]/50 to-transparent',
                 accentText: 'text-amber-200',
+                cardClass: 'bg-[#2D0E12] border-orange-400/35 hover:border-amber-300',
+                footerClass: 'bg-[#3F1419] text-orange-100/90',
+                ctaClass: 'text-amber-300',
+              },
+              {
+                key: 'vip_reward' as const,
+                image: promoVipClubImg,
+                title: 'VIP Club Upgrade & Monthly Rebate',
+                subtitle: 'Climb VIP 1 to VIP 10 — up to ₹88,888 level-up cash & 0.30% rebate',
+                highlight: 'VIP 1 – VIP 10',
+                overlayClass: 'from-[#180A2E]/95 via-[#251047]/60 to-transparent',
+                accentText: 'text-amber-300',
+                cardClass: 'bg-[#16092A] border-purple-400/45 hover:border-amber-300',
+                footerClass: 'bg-[#22103D] text-purple-100/90',
+                ctaClass: 'text-amber-300',
+              },
+              {
+                key: 'streak' as const,
+                image: promoWingo1mDarkImg,
+                title: 'WinGo 1Min Win Streak Challenge',
+                subtitle: 'Hit 3 to 15 consecutive wins to claim ₹26 – ₹4,666 bonus',
+                highlight: 'Up to ₹4,666',
+                overlayClass: 'from-black/95 via-zinc-950/60 to-transparent',
+                accentText: 'text-emerald-400',
+                cardClass: 'bg-[#09090B] border-zinc-700 hover:border-emerald-400',
+                footerClass: 'bg-[#121216] text-zinc-200',
+                ctaClass: 'text-emerald-400',
+              },
+              {
+                key: 'video_agency' as const,
+                image: promoCreativeVideoImg,
+                title: 'Creative Video Contest — YouTube & Instagram',
+                subtitle: 'Post YouTube videos or Instagram Reels · Earn ₹800 – ₹26,000',
+                highlight: '₹800 – ₹26,000',
+                overlayClass: 'from-[#1F0722]/95 via-[#3B0B31]/55 to-transparent',
+                accentText: 'text-pink-300',
+                cardClass: 'bg-[#1B061F] border-pink-500/40 hover:border-amber-300',
+                footerClass: 'bg-[#2A0B30] text-pink-100/90',
+                ctaClass: 'text-pink-300',
               },
             ].map((poster) => (
               <button
                 key={poster.key}
                 type="button"
                 onClick={() => setSubView(poster.key)}
-                className="group w-full text-left rounded-2xl overflow-hidden bg-white border border-slate-200 hover:border-[#F97316] transition-all cursor-pointer shadow-sm"
+                className={`group w-full text-left rounded-2xl overflow-hidden border transition-all cursor-pointer shadow-lg ${poster.cardClass}`}
               >
-                <div className="relative h-32 sm:h-36 overflow-hidden bg-slate-950">
+                <div className="relative h-32 sm:h-36 overflow-hidden bg-black">
                   <img
                     src={poster.image}
                     alt={poster.title}
-                    referrerPolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
                   <div className={`absolute inset-0 bg-gradient-to-r ${poster.overlayClass}`} />
                   <div className="absolute inset-0 p-4 flex flex-col justify-center max-w-[70%] space-y-1">
-                    <span className={`text-[11px] font-bold tracking-wide ${poster.accentText}`}>
-                      {poster.highlight}
-                    </span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className={`text-[11px] font-extrabold tracking-wide ${poster.accentText}`}>
+                        {poster.highlight}
+                      </span>
+                      {poster.key === 'video_agency' && (
+                        <span className="inline-flex items-center gap-1.5">
+                          <svg viewBox="0 0 36 26" className="w-5 h-3.5" aria-hidden="true">
+                            <rect x="0" y="0" width="36" height="26" rx="7" fill="#FF0000" />
+                            <polygon points="14,7.5 14,18.5 24,13" fill="#FFFFFF" />
+                          </svg>
+                          <svg viewBox="0 0 28 28" className="w-4 h-4" aria-hidden="true">
+                            <defs>
+                              <linearGradient id="igGradCard" x1="0%" y1="100%" x2="100%" y2="0%">
+                                <stop offset="0%" stopColor="#F58529" />
+                                <stop offset="50%" stopColor="#DD2A7B" />
+                                <stop offset="100%" stopColor="#8134AF" />
+                              </linearGradient>
+                            </defs>
+                            <rect x="1" y="1" width="26" height="26" rx="7" fill="url(#igGradCard)" />
+                            <rect x="6" y="6" width="16" height="16" rx="4.5" fill="none" stroke="#FFFFFF" strokeWidth="2" />
+                            <circle cx="14" cy="14" r="3.6" fill="none" stroke="#FFFFFF" strokeWidth="2" />
+                            <circle cx="18.7" cy="9.3" r="1.2" fill="#FFFFFF" />
+                          </svg>
+                        </span>
+                      )}
+                    </div>
                     <div className="text-base sm:text-lg font-black text-white leading-tight drop-shadow">
                       {poster.title}
                     </div>
                   </div>
                 </div>
-                <div className="px-4 py-2.5 text-xs text-slate-700 font-semibold flex items-center justify-between gap-2">
+                <div className={`px-4 py-2.5 text-xs font-semibold flex items-center justify-between gap-2 ${poster.footerClass}`}>
                   <span className="truncate">{poster.subtitle}</span>
-                  <span className="text-[#EA580C] font-bold shrink-0">Details</span>
+                  <span className={`font-extrabold shrink-0 ${poster.ctaClass}`}>Details</span>
                 </div>
-              </button>
-            ))}
-
-            {[
-              {
-                key: 'vip_reward' as const,
-                title: 'VIP Club Upgrade & Monthly Rebate',
-                subtitle: 'Climb VIP 1 to VIP 10 — unlock up to ₹88,888 level-up cash & 0.30% rebate',
-                tag: 'VIP 1 – VIP 10',
-                gradient: 'from-[#0F172A] to-[#EA580C]',
-              },
-              {
-                key: 'streak' as const,
-                title: 'WinGo 1Min Win Streak Challenge',
-                subtitle: 'Hit 3 to 15 consecutive wins to claim ₹26 – ₹4,666 bonus',
-                tag: 'Up to ₹4,666',
-                gradient: 'from-[#C2410C] to-[#0284C7]',
-              },
-              {
-                key: 'video_agency' as const,
-                title: 'Creative Video Contest & Agency',
-                subtitle: 'Earn ₹800 – ₹26,000 per promo video',
-                tag: '₹800 – ₹26,000',
-                gradient: 'from-[#0F172A] to-[#C2410C]',
-              },
-            ].map((banner) => (
-              <button
-                key={banner.key}
-                type="button"
-                onClick={() => setSubView(banner.key)}
-                className="w-full text-left rounded-2xl overflow-hidden bg-white border border-slate-200 hover:border-[#F97316] transition-all cursor-pointer shadow-sm"
-              >
-                <div className={`bg-gradient-to-r ${banner.gradient} px-4 py-3.5 flex items-center justify-between gap-4 text-white`}>
-                  <div className="space-y-0.5">
-                    <div className="text-[10px] font-bold tracking-wide text-amber-200">
-                      {banner.tag}
-                    </div>
-                    <div className="text-sm sm:text-base font-extrabold">{banner.title}</div>
-                  </div>
-                  {banner.key === 'streak' ? (
-                    <div className="w-10 h-10 rounded-full bg-gradient-to-br from-rose-500 via-red-600 to-rose-800 border-2 border-white/80 flex items-center justify-center shrink-0 shadow">
-                      <span className="w-5 h-5 rounded-full bg-white text-red-700 font-black text-xs flex items-center justify-center">
-                        8
-                      </span>
-                    </div>
-                  ) : banner.key === 'video_agency' ? (
-                    <svg viewBox="0 0 48 34" className="w-10 h-7 shrink-0" aria-hidden="true">
-                      <rect x="0" y="0" width="48" height="34" rx="9" fill="#FF0000" />
-                      <polygon points="19,10 19,24 33,17" fill="#FFFFFF" />
-                    </svg>
-                  ) : (
-                    <Crown className="w-7 h-7 text-amber-300 shrink-0" />
-                  )}
-                </div>
-                <div className="px-4 py-2 text-xs text-slate-600 font-medium">{banner.subtitle}</div>
               </button>
             ))}
           </div>
 
-          {/* Official Telegram Channel & Gifts Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => onNavigatePage('gifts')}
-              className="bg-white border border-slate-200 hover:border-[#EA580C] rounded-2xl p-4 flex items-center justify-between gap-3 text-left cursor-pointer shadow-xs"
-            >
-              <div className="flex items-center gap-3">
-                <span className="w-10 h-10 rounded-xl bg-orange-50 text-[#EA580C] flex items-center justify-center shrink-0">
-                  <Gift className="w-5 h-5" />
-                </span>
-                <div>
-                  <div className="text-sm font-bold text-slate-900">Gift Codes</div>
-                  <div className="text-[11px] text-slate-500">Redeem channel gift codes instantly</div>
-                </div>
-              </div>
-            </button>
-
+          {/* Official Telegram Channel */}
+          <div>
             <a
               href={officialChannelUrl}
               target="_blank"
@@ -1429,48 +1446,59 @@ export function ActivityPage({
       {/* ======================================================= */}
       {subView === 'deposit_tiers' && (
         <div className="space-y-4">
-          <div className="royal-blue-gradient text-white rounded-3xl p-5 space-y-2 shadow-lg">
-            <h2 className="text-lg font-extrabold">Deposit Bonus Tiers — Up to +₹1,250 Extra</h2>
-            <p className="text-xs text-orange-100">
-              Earn instant extra bonus cash on every qualifying approved deposit! Higher deposits unlock bigger bonuses automatically.
-            </p>
-          </div>
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                  <th className="py-3 px-4">Deposit Amount</th>
-                  <th className="py-3 px-4 text-right">Bonus Cash</th>
-                  <th className="py-3 px-4 text-right">Total Credited</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
-                {[
-                  { dep: 100, bonus: 28 },
-                  { dep: 200, bonus: 56 },
-                  { dep: 300, bonus: 80 },
-                  { dep: 500, bonus: 100 },
-                  { dep: 1000, bonus: 200 },
-                  { dep: 2000, bonus: 350 },
-                  { dep: 3000, bonus: 500 },
-                  { dep: 5000, bonus: 1250 },
-                ].map((r) => (
-                  <tr key={r.dep} className={r.dep === 5000 ? 'bg-orange-50/70' : ''}>
-                    <td className="py-2.5 px-4 font-bold text-slate-900">₹{r.dep.toLocaleString()}</td>
-                    <td className="py-2.5 px-4 text-right text-emerald-600 font-bold">+₹{r.bonus.toLocaleString()}</td>
-                    <td className="py-2.5 px-4 text-right text-[#EA580C] font-bold">₹{(r.dep + r.bonus).toLocaleString()}</td>
-                  </tr>
+          <div className="relative rounded-3xl overflow-hidden border border-amber-400/50 bg-gradient-to-br from-[#3b0c0c] via-[#1c0f0a] to-[#0f261b] text-white shadow-xl">
+            <img
+              src={PROMO_DEPOSIT_BONUS_IMG}
+              alt="Deposit Bonus Rewards"
+              className="absolute inset-0 w-full h-full object-cover opacity-65 pointer-events-none"
+            />
+            <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-black/45 to-black/75 pointer-events-none" />
+
+            <div className="relative p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-amber-300">
+                    <Gift className="w-3.5 h-3.5" />
+                    Christmas Special Offer
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white drop-shadow">
+                    Deposit Bonus Rewards
+                  </h2>
+                  <p className="text-xs text-amber-100/90 max-w-md">
+                    Earn instant extra cash on qualifying deposits — or toggle <strong className="text-white">Without Bonus</strong> anytime on deposit for lower wager.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateWallet('deposit')}
+                  className="px-4 py-2.5 rounded-full bg-gradient-to-r from-amber-300 via-amber-400 to-orange-500 text-slate-950 font-black text-xs shadow-lg hover:brightness-105 cursor-pointer whitespace-nowrap"
+                >
+                  Deposit Now
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {DEPOSIT_BONUS_TIERS.map((tier) => (
+                  <div
+                    key={tier.depositAmount}
+                    className="rounded-xl bg-black/55 backdrop-blur-[2px] border border-amber-300/35 px-3 py-2.5 text-center space-y-0.5"
+                  >
+                    <div className="text-[11px] font-semibold text-orange-100/90">
+                      Deposit {tier.label}
+                    </div>
+                    <div className="text-base sm:text-lg font-mono font-black text-amber-300 tabular-nums leading-tight">
+                      +₹{tier.bonusAmount.toLocaleString()}
+                    </div>
+                  </div>
                 ))}
-              </tbody>
-            </table>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-100/80 pt-1 border-t border-amber-300/20">
+                <span>1× wager on credited amount (deposit + bonus, or deposit only without bonus).</span>
+                <span className="font-mono text-amber-300 font-bold">Up to +₹1,250 Free</span>
+              </div>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigateWallet('deposit')}
-            className="w-full py-3.5 rounded-full royal-blue-gradient text-white font-extrabold text-sm cursor-pointer shadow"
-          >
-            Deposit Now
-          </button>
         </div>
       )}
 
@@ -1478,163 +1506,265 @@ export function ActivityPage({
       {/* 10. VIP UPGRADE REWARD TABLE                            */}
       {/* ======================================================= */}
       {subView === 'vip_reward' && (
-        <div className="space-y-4">
-          <div className="royal-blue-gradient text-white rounded-3xl p-5 flex items-center justify-between gap-4 shadow-lg">
-            <div>
-              <h2 className="text-lg font-extrabold">VIP 1 – VIP 10 Upgrade Rewards</h2>
-              <p className="text-xs text-orange-100">Every ₹1 wagered = +1 VIP EXP across all games.</p>
+        <div className="rounded-3xl overflow-hidden bg-[#130724] border border-purple-400/45 text-white shadow-2xl">
+          <div className="relative h-40 sm:h-48 overflow-hidden bg-[#0E051B]">
+            <img
+              src={promoVipClubImg}
+              alt="VIP Club Rewards"
+              className="w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#130724] via-[#130724]/45 to-transparent" />
+            <div className="absolute inset-x-5 bottom-4 flex items-end justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-extrabold uppercase tracking-widest text-amber-300">
+                  Royal Club
+                </div>
+                <h2 className="text-xl sm:text-2xl font-black text-white">
+                  VIP 1 – VIP 10 Upgrade Rewards
+                </h2>
+                <p className="text-xs text-purple-200">
+                  Every ₹1 wagered = +1 VIP EXP across all games.
+                </p>
+              </div>
+              <Crown className="w-10 h-10 text-amber-300 shrink-0" />
             </div>
-            <Crown className="w-10 h-10 text-amber-300 shrink-0" />
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                  <th className="py-3 px-3">Level</th>
-                  <th className="py-3 px-3 text-right">Required EXP</th>
-                  <th className="py-3 px-3 text-right">Level Up</th>
-                  <th className="py-3 px-3 text-right">Monthly</th>
-                  <th className="py-3 px-3 text-right">Rebate</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-mono">
-                {VIP_REWARD_TABLE.map((row) => (
-                  <tr key={row.level}>
-                    <td className="py-2.5 px-3 font-bold text-[#EA580C]">VIP{row.level}</td>
-                    <td className="py-2.5 px-3 text-right text-slate-700">{row.exp.toLocaleString()}</td>
-                    <td className="py-2.5 px-3 text-right font-bold text-amber-600">₹{row.levelUp.toLocaleString()}</td>
-                    <td className="py-2.5 px-3 text-right text-emerald-600 font-bold">₹{row.monthly.toLocaleString()}</td>
-                    <td className="py-2.5 px-3 text-right font-bold text-slate-900">{row.rebate}</td>
+          <div className="p-4 sm:p-5 space-y-4">
+            <div className="rounded-2xl overflow-hidden border border-purple-400/30 bg-[#1D0D36]">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-purple-900/60 border-b border-purple-400/25 text-amber-200 font-bold">
+                    <th className="py-3 px-3">Level</th>
+                    <th className="py-3 px-3 text-right">EXP</th>
+                    <th className="py-3 px-3 text-right">Level Up</th>
+                    <th className="py-3 px-3 text-right">Monthly</th>
+                    <th className="py-3 px-3 text-right">Rebate</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-purple-400/15 font-mono">
+                  {VIP_REWARD_TABLE.map((row) => (
+                    <tr key={row.level} className="hover:bg-purple-900/25">
+                      <td className="py-2.5 px-3 font-extrabold text-amber-300">VIP{row.level}</td>
+                      <td className="py-2.5 px-3 text-right text-purple-100/90">{row.exp.toLocaleString()}</td>
+                      <td className="py-2.5 px-3 text-right font-bold text-amber-300">₹{row.levelUp.toLocaleString()}</td>
+                      <td className="py-2.5 px-3 text-right text-emerald-400 font-bold">₹{row.monthly.toLocaleString()}</td>
+                      <td className="py-2.5 px-3 text-right font-bold text-white">{row.rebate}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => onNavigatePage('vip')}
-            className="w-full py-3 rounded-full royal-blue-gradient text-white font-bold text-xs cursor-pointer shadow"
-          >
-            Open My VIP Club Status
-          </button>
+            <button
+              type="button"
+              onClick={() => onNavigatePage('vip')}
+              className="w-full py-3 rounded-full bg-gradient-to-r from-[#FDE047] via-[#F59E0B] to-[#D97706] text-slate-950 font-black text-xs cursor-pointer shadow-lg hover:brightness-105"
+            >
+              Open My VIP Club Status
+            </button>
+          </div>
         </div>
       )}
 
       {/* ======================================================= */}
-      {/* 11. WINGO 1MIN WIN STREAK BONUS                         */}
+      {/* 11. WINGO 1MIN WIN STREAK BONUS (BLACK THEME)           */}
       {/* ======================================================= */}
       {subView === 'streak' && (
-        <div className="space-y-4">
-          <div className="royal-blue-gradient text-white rounded-3xl p-5 space-y-2 shadow-lg">
-            <h2 className="text-lg font-extrabold">WinGo 1Min Win Streak Bonus</h2>
-            <p className="text-xs text-orange-100">
-              Current WinGo Streak: <strong className="font-mono text-amber-300">{user.wingoWinStreak || 0} Consecutive Wins</strong>
-            </p>
+        <div className="rounded-3xl overflow-hidden bg-[#060608] border border-zinc-800 text-white shadow-2xl">
+          <div className="relative h-40 sm:h-48 overflow-hidden bg-black">
+            <img
+              src={promoWingo1mDarkImg}
+              alt="WinGo 1Min Win Streak Challenge"
+              className="w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#060608] via-black/45 to-transparent" />
+            <div className="absolute inset-x-5 bottom-4 space-y-1">
+              <div className="text-[11px] font-extrabold uppercase tracking-widest text-emerald-400">
+                Black Edition Challenge
+              </div>
+              <h2 className="text-xl sm:text-2xl font-black text-white">
+                WinGo 1Min Win Streak Bonus
+              </h2>
+              <p className="text-xs text-zinc-300">
+                Current Streak:{' '}
+                <strong className="font-mono text-emerald-400">
+                  {user.wingoWinStreak || 0} Consecutive Wins
+                </strong>
+              </p>
+            </div>
           </div>
 
-          {[
-            {
-              title: '₹10+ Per Bet Streak Rewards',
-              items: [
-                { key: '10_5', streak: 5, reward: 26 },
-                { key: '10_8', streak: 8, reward: 86 },
-                { key: '10_10', streak: 10, reward: 266 },
-                { key: '10_15', streak: 15, reward: 766 },
-              ],
-            },
-            {
-              title: '₹100+ High-Roller Streak Rewards',
-              items: [
-                { key: '100_3', streak: 3, reward: 26 },
-                { key: '100_5', streak: 5, reward: 106 },
-                { key: '100_8', streak: 8, reward: 566 },
-                { key: '100_15', streak: 15, reward: 4666 },
-              ],
-            },
-          ].map((group) => (
-            <div key={group.title} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-xs">
-              <div className="text-sm font-extrabold text-slate-900">{group.title}</div>
-              <div className="grid grid-cols-2 gap-2.5">
-                {group.items.map((item) => {
-                  const claimed = (user.claimedStreakTiers || []).includes(item.key);
-                  const ready = !claimed && (user.wingoWinStreak || 0) >= item.streak;
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      disabled={claimed || claimingAction === `stk_${item.key}`}
-                      onClick={() =>
-                        void runPostAction(
-                          `stk_${item.key}`,
-                          '/api/phone-user/claim-streak-bonus',
-                          { tierKey: item.key },
-                          (d) => `Win Streak Bonus claimed! +₹${Number(d.reward || item.reward).toLocaleString()} credited.`
-                        )
-                      }
-                      className={`p-3 rounded-xl border text-left space-y-1 cursor-pointer ${
-                        claimed
-                          ? 'bg-emerald-50 border-emerald-200'
-                          : ready
-                          ? 'bg-orange-50 border-[#EA580C]'
-                          : 'bg-slate-50 border-slate-200'
-                      }`}
-                    >
-                      <div className="text-xs font-bold text-slate-700">{item.streak} Consecutive Wins</div>
-                      <div className="font-mono font-black text-base text-[#EA580C]">+₹{item.reward.toLocaleString()}</div>
-                      <div className="text-[10px] font-bold text-slate-500">
-                        {claimed ? 'Claimed ✓' : ready ? 'Tap to Claim' : `${user.wingoWinStreak || 0}/${item.streak} wins`}
-                      </div>
-                    </button>
-                  );
-                })}
+          <div className="p-4 sm:p-5 space-y-4">
+            {[
+              {
+                title: '₹10+ Per Bet Streak Rewards',
+                items: [
+                  { key: '10_5', streak: 5, reward: 26 },
+                  { key: '10_8', streak: 8, reward: 86 },
+                  { key: '10_10', streak: 10, reward: 266 },
+                  { key: '10_15', streak: 15, reward: 766 },
+                ],
+              },
+              {
+                title: '₹100+ High-Roller Streak Rewards',
+                items: [
+                  { key: '100_3', streak: 3, reward: 26 },
+                  { key: '100_5', streak: 5, reward: 106 },
+                  { key: '100_8', streak: 8, reward: 566 },
+                  { key: '100_15', streak: 15, reward: 4666 },
+                ],
+              },
+            ].map((group) => (
+              <div key={group.title} className="rounded-2xl bg-[#101014] border border-zinc-800 p-4 space-y-3">
+                <div className="text-sm font-extrabold text-white">{group.title}</div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {group.items.map((item) => {
+                    const claimed = (user.claimedStreakTiers || []).includes(item.key);
+                    const ready = !claimed && (user.wingoWinStreak || 0) >= item.streak;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        disabled={claimed || claimingAction === `stk_${item.key}`}
+                        onClick={() =>
+                          void runPostAction(
+                            `stk_${item.key}`,
+                            '/api/phone-user/claim-streak-bonus',
+                            { tierKey: item.key },
+                            (d) => `Win Streak Bonus claimed! +₹${Number(d.reward || item.reward).toLocaleString()} credited.`
+                          )
+                        }
+                        className={`p-3 rounded-xl border text-left space-y-1 cursor-pointer transition-all ${
+                          claimed
+                            ? 'bg-emerald-950/50 border-emerald-500/40'
+                            : ready
+                            ? 'bg-emerald-500/15 border-emerald-400 shadow-[0_0_16px_rgba(16,185,129,0.2)]'
+                            : 'bg-[#18181E] border-zinc-700/80 hover:border-zinc-500'
+                        }`}
+                      >
+                        <div className="text-xs font-bold text-zinc-200">{item.streak} Consecutive Wins</div>
+                        <div className="font-mono font-black text-base text-emerald-400">+₹{item.reward.toLocaleString()}</div>
+                        <div className="text-[10px] font-bold text-zinc-400">
+                          {claimed ? 'Claimed ✓' : ready ? 'Tap to Claim' : `${user.wingoWinStreak || 0}/${item.streak} wins`}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       )}
 
       {/* ======================================================= */}
-      {/* 12. CREATIVE VIDEO CONTEST & AGENT RECRUITMENT          */}
+      {/* 12. CREATIVE VIDEO CONTEST (YOUTUBE + INSTAGRAM)        */}
       {/* ======================================================= */}
       {subView === 'video_agency' && (
-        <div className="space-y-4">
-          <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-xs">
-            <div className="flex items-center gap-2.5 text-base font-extrabold text-slate-900">
-              <svg viewBox="0 0 36 26" className="w-7 h-5 shrink-0" aria-hidden="true">
-                <rect x="0" y="0" width="36" height="26" rx="7" fill="#FF0000" />
-                <polygon points="14,7.5 14,18.5 24,13" fill="#FFFFFF" />
-              </svg>
-              <span>Creative Video Contest (₹800 – ₹26,000)</span>
+        <div className="rounded-3xl overflow-hidden bg-[#18051C] border border-pink-500/40 text-white shadow-2xl">
+          <div className="relative h-44 sm:h-52 overflow-hidden bg-black">
+            <img
+              src={promoCreativeVideoImg}
+              alt="YouTube & Instagram Creative Video Contest"
+              className="w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#18051C] via-[#18051C]/45 to-transparent" />
+            <div className="absolute inset-x-5 bottom-4 space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-600/90 text-white text-[10px] font-extrabold">
+                  <svg viewBox="0 0 36 26" className="w-3.5 h-2.5" aria-hidden="true">
+                    <rect x="0" y="0" width="36" height="26" rx="7" fill="#FFFFFF" />
+                    <polygon points="14,7.5 14,18.5 24,13" fill="#FF0000" />
+                  </svg>
+                  YouTube
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#F58529] via-[#DD2A7B] to-[#8134AF] text-white text-[10px] font-extrabold">
+                  <svg viewBox="0 0 28 28" className="w-3 h-3" aria-hidden="true">
+                    <rect x="2" y="2" width="24" height="24" rx="6" fill="none" stroke="#FFFFFF" strokeWidth="2.5" />
+                    <circle cx="14" cy="14" r="5" fill="none" stroke="#FFFFFF" strokeWidth="2.5" />
+                    <circle cx="20.5" cy="7.5" r="1.5" fill="#FFFFFF" />
+                  </svg>
+                  Instagram Reels
+                </span>
+              </div>
+              <h2 className="text-xl sm:text-2xl font-black text-white leading-tight">
+                Creative Video Contest (₹800 – ₹26,000)
+              </h2>
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Publish an original Maharaj Games YouTube showcase or gameplay video with your UID invitation link. Earn between ₹800 and ₹26,000 depending on verified views &amp; engagement!
-            </p>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-xs">
-            <div className="flex items-center gap-2 text-base font-extrabold text-slate-900">
-              <Crown className="w-5 h-5 text-amber-500" />
-              <span>Official Agent Recruitment Program</span>
-            </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Grow your Maharaj Games team with 16-tier invite chests (up to ₹166,666) plus daily agency salary support. Contact our official Telegram Agent Desk to verify your channel.
+          <div className="p-4 sm:p-5 space-y-4">
+            <p className="text-xs sm:text-sm text-pink-100/90 leading-relaxed">
+              Publish an original Maharaj Games showcase, gameplay win clip, or invite tutorial on <strong className="text-white">YouTube</strong> (video or Shorts) OR <strong className="text-white">Instagram</strong> (Reels or post) with your UID invite link to earn real cash rewards!
             </p>
-            <div className="flex flex-wrap gap-2.5 pt-1">
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="rounded-xl bg-red-950/50 border border-red-500/35 p-3 space-y-1">
+                <div className="font-extrabold text-red-300">YouTube Videos / Shorts</div>
+                <div className="text-[11px] text-red-100/80">
+                  Min. 1,000 views · Include your referral link in description
+                </div>
+              </div>
+              <div className="rounded-xl bg-pink-950/50 border border-pink-500/35 p-3 space-y-1">
+                <div className="font-extrabold text-pink-300">Instagram Reels / Posts</div>
+                <div className="text-[11px] text-pink-100/80">
+                  Min. 2,000 plays · Public Reel with UID link in bio/caption
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl overflow-hidden border border-pink-500/30 bg-[#26092D]">
+              <table className="w-full text-center text-xs border-collapse tabular-nums">
+                <thead>
+                  <tr className="bg-gradient-to-r from-[#DC2626] via-[#DB2777] to-[#7C3AED] text-white font-extrabold">
+                    <th className="py-2.5 px-2">Verified Views</th>
+                    <th className="py-2.5 px-2">Platform</th>
+                    <th className="py-2.5 px-2">Cash Reward</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-pink-500/20 font-mono font-bold">
+                  {[
+                    { views: '1K – 5K', plat: 'YT / IG', pay: '₹800' },
+                    { views: '5K – 20K', plat: 'YT / IG', pay: '₹2,500' },
+                    { views: '20K – 50K', plat: 'YT / IG', pay: '₹6,800' },
+                    { views: '50K – 100K', plat: 'YT / IG', pay: '₹12,000' },
+                    { views: '100K+', plat: 'YT / IG', pay: '₹26,000' },
+                  ].map((r) => (
+                    <tr key={r.views} className="hover:bg-pink-950/30">
+                      <td className="py-2.5 px-2 text-white">{r.views}</td>
+                      <td className="py-2.5 px-2 text-pink-200 font-sans font-bold">{r.plat}</td>
+                      <td className="py-2.5 px-2 text-amber-300">{r.pay}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="rounded-2xl bg-[#26092D] border border-amber-300/30 p-4 space-y-2 text-xs text-pink-100/90 leading-relaxed">
+              <div className="font-black text-amber-300 flex items-center gap-1.5">
+                <Crown className="w-4 h-4" />
+                <span>Official Creator &amp; Agent Program</span>
+              </div>
+              <p>
+                Grow your team with 16-tier invite chests (up to ₹166,666) plus creator bonuses. Keep your video public and submit the link to verify &amp; claim!
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <a
                 href={supportUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-5 py-2.5 rounded-full royal-blue-gradient text-white font-bold text-xs inline-flex items-center gap-1.5 shadow"
+                className="py-3 px-4 rounded-full bg-gradient-to-r from-[#DC2626] via-[#DB2777] to-[#7C3AED] text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-lg hover:brightness-110"
               >
                 <MessageCircle className="w-4 h-4" />
-                Apply on Telegram ({supportId})
+                Submit Video Link ({supportId})
               </a>
               <button
                 type="button"
                 onClick={() => onNavigatePage('promotion')}
-                className="px-5 py-2.5 rounded-full bg-orange-50 border border-orange-200 text-[#EA580C] font-bold text-xs cursor-pointer"
+                className="py-3 px-4 rounded-full bg-white/10 hover:bg-white/15 border border-pink-300/35 text-pink-100 font-bold text-xs cursor-pointer"
               >
                 Open Agent Center
               </button>
@@ -1718,48 +1848,51 @@ export function ActivityPage({
         </div>
       )}
 
-      {/* APP LAUNCHED DETAIL VIEW */}
-      {subView === 'app_launched' && (
-        <div className="rounded-3xl overflow-hidden bg-[#081529] border border-sky-400/30 text-white shadow-2xl">
-          <div className="relative h-48 sm:h-56 overflow-hidden">
-            <img
-              src={PROMO_APP_LAUNCH_IMG}
-              alt="Maharaj Games App Launched"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#081529] via-[#081529]/35 to-transparent" />
-            <div className="absolute inset-x-5 bottom-4 space-y-1">
-              <div className="text-xs font-bold text-amber-300">Official Release</div>
-              <h2 className="text-2xl font-black text-white">Maharaj Games App Launched</h2>
+      {/* APP LAUNCHED & ANDROID APK DOWNLOAD DETAIL VIEW */}
+      {subView === 'app_launched' && (() => {
+        const apkHref = paymentConfig?.apkDownloadUrl?.trim() || DEFAULT_ANDROID_APK_URL;
+        return (
+          <div className="rounded-3xl overflow-hidden bg-[#2B0609] border border-amber-400/45 text-white shadow-2xl">
+            <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#1A0305]">
+              <img
+                src={PROMO_APP_LAUNCH_IMG}
+                alt="Maharaj Games App Launched"
+                className="w-full h-full object-cover"
+              />
             </div>
-          </div>
+            <div className="bg-[#4B1116] px-5 py-3 border-y border-amber-400/30 text-center">
+              <h2 className="text-lg sm:text-xl font-black tracking-wide text-amber-200">
+                GRAND LAUNCH OF MAHARAJ GAMES APP
+              </h2>
+            </div>
 
-          <div className="p-5 space-y-4">
-            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-              The official Maharaj Games app is now live. Download the app to enjoy smooth gameplay across all mini games, lotteries, instant deposits, withdrawals, and live support directly from your home screen.
-            </p>
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <div className="rounded-xl bg-white/5 border border-white/10 p-3">
-                <div className="font-bold text-amber-300">Android APK &amp; Web App</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">Install directly on your phone</div>
-              </div>
-              <div className="rounded-xl bg-white/5 border border-white/10 p-3">
-                <div className="font-bold text-sky-300">Full Wallet Sync</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">Same UID, balance &amp; rewards</div>
-              </div>
+            <div className="p-5 space-y-4">
+              <p className="text-xs sm:text-sm text-amber-50/90 leading-relaxed text-center">
+                Download the official Maharaj Games Android APK for smooth gameplay across WinGo, K3, 5D, Aviator, Cricket, Mines, instant wallet access, and live support directly on your phone.
+              </p>
+
+              <a
+                href={apkHref}
+                download
+                rel="noopener noreferrer"
+                className="w-full py-3.5 rounded-full bg-gradient-to-r from-[#FDE047] via-[#F59E0B] to-[#EA580C] text-[#1C1917] font-black text-sm inline-flex items-center justify-center gap-2 shadow-lg hover:brightness-105 transition-all"
+              >
+                <Download className="w-4 h-4" />
+                <span>Download Maharaj Games APK</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+
+              <button
+                type="button"
+                onClick={() => void triggerDownload()}
+                className="w-full py-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-amber-300/30 text-amber-100 text-xs font-bold cursor-pointer"
+              >
+                Install Web App Guide
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => void triggerDownload()}
-              className="w-full py-3 rounded-full bg-gradient-to-r from-[#FBBF24] via-[#F59E0B] to-[#F97316] text-[#1C1917] font-black text-sm inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg hover:brightness-105"
-            >
-              <Download className="w-4 h-4" />
-              <span>{paymentConfig?.apkDownloadUrl ? 'Download APK' : 'Download App'}</span>
-            </button>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* SUPER JACKPOT DETAIL VIEW */}
       {subView === 'super_jackpot' && (

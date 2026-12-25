@@ -154,6 +154,20 @@ function DeterministicQrSvg({ payload, size = 180 }: { payload: string; size?: n
   );
 }
 
+function displayTxStatus(status: string): 'Success' | 'Pending' | 'Failed' | 'Rejected' {
+  if (status === 'Approved' || status === 'Completed') return 'Success';
+  if (status === 'Rejected') return 'Rejected';
+  if (status === 'Cancelled' || status === 'Failed') return 'Failed';
+  return 'Pending';
+}
+
+function txStatusClass(status: string): string {
+  const s = displayTxStatus(status);
+  if (s === 'Success') return 'text-emerald-600';
+  if (s === 'Pending') return 'text-amber-600';
+  return 'text-red-600';
+}
+
 function formatDate(ts: unknown, fallbackMs?: number): string {
   if (typeof fallbackMs === 'number' && fallbackMs > 0) {
     return new Date(fallbackMs).toLocaleString();
@@ -222,9 +236,7 @@ export function WalletPage({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState<
-    'ALL' | 'Completed' | 'Pending' | 'Processing' | 'Approved' | 'Rejected' | 'Cancelled'
-  >('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'Success' | 'Failed' | 'Rejected'>('ALL');
   const lastLoggedDepositTabRef = useRef<number>(0);
 
   useEffect(() => {
@@ -720,8 +732,12 @@ export function WalletPage({
   );
 
   const filteredTransactions = useMemo(() => {
-    return mergedLedgerRows.filter((tx) => {
-      const matchesStatus = statusFilter === 'ALL' || tx.status === statusFilter;
+    const depAndWdOnly = mergedLedgerRows.filter(
+      (tx) => tx.type === 'Deposit' || tx.type === 'Withdrawal' || tx.type === 'Withdrawal Refund'
+    );
+    return depAndWdOnly.filter((tx) => {
+      const normalizedStatus = displayTxStatus(tx.status);
+      const matchesStatus = statusFilter === 'ALL' || normalizedStatus === statusFilter;
       const q = searchTerm.trim().toLowerCase();
       const matchesSearch =
         !q ||
@@ -790,30 +806,32 @@ export function WalletPage({
         })}
       </div>
 
-      {/* Royal Blue Balance Card */}
-      <div className="royal-blue-gradient text-white rounded-2xl p-6 flex flex-col justify-between min-h-[124px] shadow-md">
-        <div className="flex items-center justify-between">
-          <div className="inline-flex items-center gap-2 text-sm font-semibold text-orange-100">
-            <WalletIcon className="w-4 h-4" />
-            <span>{subTab === 'withdraw' ? 'Available balance' : 'Balance'}</span>
+      {/* Royal Blue Balance Card (shown on Deposit & History; Withdraw renders its own exact peach balance card matching video) */}
+      {subTab !== 'withdraw' && (
+        <div className="royal-blue-gradient text-white rounded-2xl p-6 flex flex-col justify-between min-h-[124px] shadow-md">
+          <div className="flex items-center justify-between">
+            <div className="inline-flex items-center gap-2 text-sm font-semibold text-orange-100">
+              <WalletIcon className="w-4 h-4" />
+              <span>Balance</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void onRefreshTransactions()}
+              className="p-2 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+              title="Refresh balance"
+            >
+              <RefreshCw className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void onRefreshTransactions()}
-            className="p-2 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer"
-            title="Refresh balance"
-          >
-            <RefreshCw className="w-4 h-4" />
-          </button>
-        </div>
 
-        <div className="flex items-end justify-between mt-3">
-          <div className="text-3xl sm:text-4xl font-mono font-bold tabular-nums">
-            ₹{user.balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          <div className="flex items-end justify-between mt-3">
+            <div className="text-3xl sm:text-4xl font-mono font-bold tabular-nums">
+              ₹{user.balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </div>
+            <div className="font-mono text-xs font-semibold text-orange-100">UID {user.uidNumber}</div>
           </div>
-          <div className="font-mono text-xs font-semibold text-orange-100">UID {user.uidNumber}</div>
         </div>
-      </div>
+      )}
 
       {error && (
         <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2.5">
@@ -1058,7 +1076,7 @@ export function WalletPage({
                 <span>Deposit Rules &amp; Bonus Tiers</span>
               </div>
               <p>
-                Deposits are usually credited within <strong className="text-slate-900">1–5 minutes</strong>. Minimum ₹100 total approved deposit unlocks withdrawals. Bonus tiers:{' '}
+                Deposits are usually credited within <strong className="text-slate-900">1–5 minutes</strong>. Minimum ₹100 total successful deposit unlocks withdrawals. Bonus tiers:{' '}
                 <strong className="text-slate-900 tabular-nums">
                   ₹100→+₹28 · ₹200→+₹56 · ₹300→+₹80 · ₹500→+₹100 · ₹1K→+₹200 · ₹2K→+₹350 · ₹3K→+₹500 · ₹5K→+₹1,250
                 </strong>
@@ -1134,18 +1152,8 @@ export function WalletPage({
                           ₹{d.totalCredited.toLocaleString()}
                         </td>
                         <td className="py-3 px-4 text-right font-semibold">
-                          <span
-                            className={
-                              d.status === 'Completed'
-                                ? 'text-emerald-600'
-                                : d.status === 'Pending'
-                                ? 'text-amber-600'
-                                : d.status === 'Cancelled'
-                                ? 'text-slate-500'
-                                : 'text-red-600'
-                            }
-                          >
-                            {d.status}
+                          <span className={txStatusClass(d.status)}>
+                            {displayTxStatus(d.status)}
                           </span>
                         </td>
                       </tr>
@@ -1448,176 +1456,201 @@ export function WalletPage({
       )}
 
       {/* ======================================================= */}
-      {/* WITHDRAW VIEW (₹100 DEPOSIT RULE + SINGLE LOCKED METHOD)*/}
+      {/* WITHDRAW VIEW — EXACT MATCH TO VIDEO (NO ARPay)         */}
       {/* ======================================================= */}
       {subTab === 'withdraw' && (
-        <div className="space-y-5">
-          {/* Separate Christmas Withdrawal Video Guide (with AI voice) */}
-          <div className="rounded-2xl overflow-hidden border border-amber-300/70 bg-[#101c16] text-white shadow-md">
-            <div className="px-4 py-2.5 flex items-center justify-between gap-2 border-b border-amber-400/20">
-              <div className="flex items-center gap-2 min-w-0">
-                <PlayCircle className="w-4 h-4 text-amber-300 shrink-0" />
-                <span className="text-xs font-bold tracking-tight truncate">
-                  Christmas Withdrawal Guide (With Voice)
-                </span>
-              </div>
-              <span className="text-[11px] font-medium text-amber-200 whitespace-nowrap shrink-0">
-                Bank · UPI · USDT
-              </span>
-            </div>
-            <video
-              controls
-              playsInline
-              preload="metadata"
-              poster="/src/assets/images/xmas_withdraw_scene_1_1798076138991.jpg"
-              className="w-full aspect-video bg-black block"
+        <div className="rounded-3xl bg-[#2A0203] text-[#FBE9E5] p-3.5 sm:p-5 space-y-4 shadow-2xl border border-[#5A1F21]/70">
+          {/* Top Bar */}
+          <div className="flex items-center justify-between px-0.5 pb-1">
+            <button
+              type="button"
+              onClick={() => setSubTab('deposit')}
+              className="w-8 h-8 rounded-full hover:bg-white/10 inline-flex items-center justify-center text-[#FBE9E5] cursor-pointer"
+              aria-label="Back"
             >
-              <source src="/assets/videos/withdrawal_guide_xmas.mp4" type="video/mp4" />
-              Your browser does not support video playback.
-            </video>
+              <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M15 18l-6-6 6-6" />
+              </svg>
+            </button>
+            <h2 className="text-base sm:text-lg font-bold tracking-tight text-white">Withdraw</h2>
+            <button
+              type="button"
+              onClick={() => setSubTab('ledger')}
+              className="text-xs font-medium text-[#E8C5C0] hover:text-white cursor-pointer whitespace-nowrap"
+            >
+              Withdrawal history
+            </button>
           </div>
 
-          {/* 3 Method Tabs: BANK CARD / UPI / USDT */}
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-orange-800 bg-orange-50 border border-orange-200 rounded-xl px-3.5 py-2">
-              <span className="inline-flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5 text-orange-700 shrink-0" />
-                Select a bound payout method below to withdraw.
+          {/* Available Balance Card (Peach Gradient + Diagonal Curved Waves) */}
+          <div
+            className="relative overflow-hidden rounded-2xl p-4 sm:p-5 min-h-[126px] flex flex-col justify-between shadow-lg"
+            style={{
+              background: 'linear-gradient(135deg, #FF9E92 0%, #FFB9A2 48%, #FFE3C8 100%)',
+            }}
+          >
+            {/* Subtle decorative diagonal curved waves matching video */}
+            <div
+              className="pointer-events-none absolute -top-10 -right-8 w-52 h-52 rounded-full opacity-25"
+              style={{ border: '26px solid #E26B62' }}
+            />
+            <div
+              className="pointer-events-none absolute -bottom-16 left-20 w-64 h-64 rounded-full opacity-20"
+              style={{ border: '28px solid #E26B62' }}
+            />
+            <div className="relative flex items-center gap-2 text-[#2B0E0F] text-sm font-medium">
+              <span className="inline-flex w-5 h-4 rounded-[3px] bg-gradient-to-b from-[#FFE169] to-[#F5A623] border border-[#D98A16]/50 shadow-xs items-center justify-end pr-0.5">
+                <span className="w-1 h-1 rounded-full bg-[#B45309]" />
               </span>
-              <span className="font-mono text-orange-700">
-                {Object.keys(boundByMethod).length}/3 bound
-              </span>
+              <span>Available balance</span>
             </div>
-            <div className="grid grid-cols-3 gap-3">
-              {(['BANK CARD', 'UPI', 'USDT'] as const).map((method) => {
-                const active = wdMethod === method;
-                const isBound = Boolean(boundByMethod[method]);
-                return (
-                  <button
-                    key={method}
-                    type="button"
-                    onClick={() => {
-                      setWdMethod(method);
-                      setShowBenForm(false);
-                      setBenAccount('');
-                      setBenBankName('');
-                      setBenHolderName('');
-                      setBenIfsc('');
-                      setError(null);
-                    }}
-                    className={`py-4 px-3 rounded-xl border flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                      active
-                        ? 'royal-blue-gradient text-white border-blue-700 font-bold shadow'
-                        : 'bg-white text-slate-700 border-slate-200 hover:border-orange-400 shadow-sm'
-                    }`}
-                  >
-                    <CreditCard className="w-5 h-5" />
-                    <span className="text-xs font-bold tracking-wide">{method}</span>
-                    <span
-                      className={`text-[10px] font-semibold inline-flex items-center gap-1 ${
-                        active
-                          ? 'text-orange-100'
-                          : isBound
-                          ? 'text-emerald-600'
-                          : 'text-slate-400'
-                      }`}
-                    >
-                      {isBound ? (
-                        <>
-                          <Lock className="w-2.5 h-2.5" />
-                          Bound
-                        </>
-                      ) : (
-                        'Not bound'
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="relative flex items-center gap-2.5 mt-1">
+              <span className="text-2xl sm:text-3xl font-extrabold text-[#1E0809] tabular-nums tracking-tight">
+                ₹{user.balance.toFixed(2)}
+              </span>
+              <button
+                type="button"
+                onClick={() => void onRefreshTransactions()}
+                className="p-1 rounded-full hover:bg-black/10 text-white cursor-pointer"
+                title="Refresh balance"
+              >
+                <RefreshCw className="w-4 h-4 drop-shadow-xs" />
+              </button>
+            </div>
+            <div className="relative flex justify-end text-[#2B0E0F] font-mono text-xs tracking-[0.22em] font-bold mt-2 opacity-80">
+              ****  ****
             </div>
           </div>
 
-          {/* Beneficiary Card (Per-Method Permanent One-Time Binding) */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
+          {/* 3 Payment Method Cards: BANK CARD / UPI / USDT (No ARPay) */}
+          <div className="grid grid-cols-3 gap-2.5">
+            {([
+              { id: 'BANK CARD' as const, label: 'BANK CARD', icon: '/assets/withdraw/bank_card.png' },
+              { id: 'UPI' as const, label: 'UPI', icon: '/assets/withdraw/upi.png' },
+              { id: 'USDT' as const, label: 'USDT', icon: '/assets/withdraw/usdt.png' },
+            ]).map((method) => {
+              const active = wdMethod === method.id;
+              return (
+                <button
+                  key={method.id}
+                  type="button"
+                  onClick={() => {
+                    setWdMethod(method.id);
+                    setShowBenForm(false);
+                    setBenAccount('');
+                    setBenBankName('');
+                    setBenHolderName('');
+                    setBenIfsc('');
+                    setError(null);
+                  }}
+                  className={`py-3.5 px-2 rounded-xl flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    active
+                      ? 'text-[#2B0C0D] font-bold shadow-md'
+                      : 'bg-[#541F21] text-[#C89E9D] hover:bg-[#612427]'
+                  }`}
+                  style={
+                    active
+                      ? { background: 'linear-gradient(135deg, #FF918B 0%, #FFB7A0 55%, #FFD8BA 100%)' }
+                      : undefined
+                  }
+                >
+                  <img
+                    src={method.icon}
+                    alt={method.label}
+                    className={`${method.id === 'UPI' ? 'h-9 w-auto' : 'h-8 w-8'} object-contain`}
+                  />
+                  <span className="text-[11px] sm:text-xs font-semibold tracking-wide leading-tight">
+                    {method.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Add Beneficiary Card */}
+          <div className="bg-[#541F21] rounded-2xl p-4 sm:p-5">
             {activeBeneficiary ? (
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
-                  <div className="text-xs text-slate-500 font-semibold">
-                    Locked {activeBeneficiary.type} Beneficiary
+                  <div className="text-[11px] text-[#E6B8B3] font-semibold">
+                    {activeBeneficiary.type}
                   </div>
-                  <div className="text-sm font-bold text-slate-900">{activeBeneficiary.label}</div>
+                  <div className="text-sm font-bold text-white">{activeBeneficiary.label}</div>
                   {activeBeneficiary.type === 'BANK CARD' ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs font-mono text-slate-700 pt-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs font-mono text-[#F5D6D1] pt-1">
                       <div>
-                        <span className="text-slate-500">Bank:</span>{' '}
-                        <span className="text-slate-900 font-semibold">{activeBeneficiary.bankName || '—'}</span>
+                        <span className="text-[#C89E9D]">Bank:</span>{' '}
+                        <span className="text-white font-semibold">{activeBeneficiary.bankName || '—'}</span>
                       </div>
                       <div>
-                        <span className="text-slate-500">Holder:</span>{' '}
-                        <span className="text-slate-900 font-semibold">{activeBeneficiary.holderName || '—'}</span>
+                        <span className="text-[#C89E9D]">Holder:</span>{' '}
+                        <span className="text-white font-semibold">{activeBeneficiary.holderName || '—'}</span>
                       </div>
                       <div>
-                        <span className="text-slate-500">A/C No:</span>{' '}
-                        <span className="text-orange-700 font-bold">{activeBeneficiary.accountOrAddress}</span>
+                        <span className="text-[#C89E9D]">A/C No:</span>{' '}
+                        <span className="text-[#FFB59E] font-bold">{activeBeneficiary.accountOrAddress}</span>
                       </div>
                       <div>
-                        <span className="text-slate-500">IFSC:</span>{' '}
-                        <span className="text-slate-900 font-bold">{activeBeneficiary.ifscCode || '—'}</span>
+                        <span className="text-[#C89E9D]">IFSC:</span>{' '}
+                        <span className="text-white font-bold">{activeBeneficiary.ifscCode || '—'}</span>
                       </div>
                     </div>
                   ) : (
-                    <div className="text-xs font-mono font-bold text-orange-700">
+                    <div className="text-xs font-mono font-bold text-[#FFB59E]">
                       {activeBeneficiary.accountOrAddress}
                     </div>
                   )}
                 </div>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700">
-                  <Lock className="w-3.5 h-3.5" />
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#2A0203]/60 border border-emerald-400/40 text-[11px] font-bold text-emerald-300">
+                  <Lock className="w-3 h-3" />
                   Bound &amp; Locked
                 </span>
               </div>
             ) : !showBenForm ? (
-              <div className="text-center space-y-2 py-2">
-                <button
-                  type="button"
-                  onClick={() => setShowBenForm(true)}
-                  className="w-full py-6 rounded-xl border border-dashed border-orange-300 hover:border-orange-600 bg-orange-50/40 flex flex-col items-center justify-center gap-2 text-orange-700 cursor-pointer"
-                >
-                  <Plus className="w-6 h-6" />
-                  <span className="text-xs font-bold">
-                    {wdMethod === 'BANK CARD'
-                      ? 'Bind your Bank Account'
-                      : wdMethod === 'UPI'
-                      ? 'Bind your UPI ID'
-                      : 'Bind your USDT TRC20 Address'}
-                  </span>
-                </button>
-                <p className="text-[11px] text-slate-600 font-medium">
-                  Double-check your details before saving — bound payout methods are locked for account security.
-                </p>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowBenForm(true)}
+                className="w-full py-3 flex flex-col items-center justify-center gap-2.5 cursor-pointer group"
+              >
+                <span className="w-11 h-11 rounded-lg border border-dashed border-[#C89E9D] group-hover:border-[#FFB59E] inline-flex items-center justify-center text-[#C89E9D] group-hover:text-[#FFB59E]">
+                  <Plus className="w-5 h-5" />
+                </span>
+                <span className="text-xs sm:text-sm text-[#D97772] group-hover:text-[#FFB59E] font-medium">
+                  {wdMethod === 'BANK CARD'
+                    ? 'Add a bank account number'
+                    : wdMethod === 'UPI'
+                    ? 'Add UPI'
+                    : 'Add USDT address'}
+                </span>
+              </button>
             ) : (
               <form onSubmit={handleSaveBeneficiary} className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-bold text-slate-900">Bind {wdMethod} Beneficiary (One-Time Lock)</h4>
+                  <h4 className="text-sm font-bold text-white">
+                    {wdMethod === 'BANK CARD'
+                      ? 'Add a bank account number'
+                      : wdMethod === 'UPI'
+                      ? 'Add UPI'
+                      : 'Add USDT address'}
+                  </h4>
                   <button
                     type="button"
                     onClick={() => setShowBenForm(false)}
-                    className="text-xs text-slate-500 hover:text-slate-900 font-semibold cursor-pointer"
+                    className="text-xs text-[#E6B8B3] hover:text-white font-semibold cursor-pointer"
                   >
                     Cancel
                   </button>
                 </div>
 
                 {wdMethod === 'BANK CARD' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <input
                       type="text"
                       required
                       value={benBankName}
                       onChange={(e) => setBenBankName(e.target.value)}
                       placeholder="Bank Name"
-                      className="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-orange-600"
+                      className="px-3.5 py-2.5 rounded-xl bg-[#260203] border border-[#723234] text-xs text-white placeholder-[#9B6B6A] focus:outline-none focus:border-[#FF9A8B]"
                     />
                     <input
                       type="text"
@@ -1625,7 +1658,7 @@ export function WalletPage({
                       value={benHolderName}
                       onChange={(e) => setBenHolderName(e.target.value)}
                       placeholder="Account Holder Name"
-                      className="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-orange-600"
+                      className="px-3.5 py-2.5 rounded-xl bg-[#260203] border border-[#723234] text-xs text-white placeholder-[#9B6B6A] focus:outline-none focus:border-[#FF9A8B]"
                     />
                     <input
                       type="text"
@@ -1633,7 +1666,7 @@ export function WalletPage({
                       value={benIfsc}
                       onChange={(e) => setBenIfsc(e.target.value)}
                       placeholder="IFSC Code"
-                      className="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-xs font-mono text-slate-900 uppercase focus:outline-none focus:border-orange-600"
+                      className="px-3.5 py-2.5 rounded-xl bg-[#260203] border border-[#723234] text-xs font-mono text-white placeholder-[#9B6B6A] uppercase focus:outline-none focus:border-[#FF9A8B]"
                     />
                   </div>
                 )}
@@ -1650,23 +1683,31 @@ export function WalletPage({
                       ? 'UPI ID (e.g. name@okaxis)'
                       : 'USDT Wallet Address (TRC20)'
                   }
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-xs font-mono text-slate-900 focus:outline-none focus:border-orange-600"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#260203] border border-[#723234] text-xs font-mono text-white placeholder-[#9B6B6A] focus:outline-none focus:border-[#FF9A8B]"
                 />
 
                 <button
                   type="submit"
                   disabled={benSaving}
-                  className="px-5 py-2.5 rounded-xl royal-blue-gradient text-white font-bold text-xs cursor-pointer shadow"
+                  className="px-5 py-2.5 rounded-full text-[#2B0C0D] font-bold text-xs cursor-pointer shadow"
+                  style={{ background: 'linear-gradient(90deg, #FF918B 0%, #FFB7A0 60%, #FFD8BA 100%)' }}
                 >
-                  {benSaving ? 'Locking Method...' : `Save & Lock ${wdMethod}`}
+                  {benSaving ? 'Saving...' : `Save ${wdMethod}`}
                 </button>
               </form>
             )}
           </div>
 
-          <form onSubmit={handleWithdrawSubmit} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
+          {!activeBeneficiary && !showBenForm && (
+            <p className="text-center text-xs text-[#DF6A62] px-4 leading-relaxed">
+              Need to add beneficiary information to be able to withdraw money
+            </p>
+          )}
+
+          {/* Amount Input & Rules Card */}
+          <form onSubmit={handleWithdrawSubmit} className="bg-[#4B1A1C] rounded-2xl p-4 sm:p-5 space-y-3.5">
             <div className="relative">
-              <span className="absolute left-4 top-1/2 -translate-y-1/2 font-bold text-orange-700">₹</span>
+              <span className="absolute left-4 top-1/2 -translate-y-1/2 font-bold text-[#EE5D52] text-base">₹</span>
               <input
                 type="number"
                 min={200}
@@ -1676,146 +1717,187 @@ export function WalletPage({
                 value={wdAmount}
                 onChange={(e) => setWdAmount(e.target.value)}
                 placeholder="Please enter the amount"
-                className="w-full pl-9 pr-4 py-3.5 rounded-full bg-slate-50 border border-slate-300 text-sm font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:border-orange-600"
+                className="w-full pl-9 pr-4 py-3.5 rounded-full bg-[#260203] text-sm font-mono text-white placeholder-[#D97772]/80 focus:outline-none focus:ring-1 focus:ring-[#FF8C7A]"
               />
             </div>
 
-            <div className="flex items-center justify-between text-xs px-1">
-              <span className="text-slate-600">
+            <div className="flex items-center justify-between text-xs px-0.5">
+              <span className="text-[#C89E9D]">
                 Withdrawable balance{' '}
-                <strong className="font-mono text-slate-900 tabular-nums">₹{user.balance.toFixed(2)}</strong>
+                <strong className="font-mono text-[#F5A623] tabular-nums">₹{user.balance.toFixed(2)}</strong>
               </span>
               <button
                 type="button"
                 onClick={() => setWdAmount(String(user.balance))}
-                className="px-3 py-1 rounded-lg border border-orange-600 text-orange-700 hover:bg-orange-50 text-xs font-bold cursor-pointer shrink-0"
+                className="px-6 py-1 rounded-md border border-[#C85A56] text-[#F06D66] hover:bg-[#5E2326] text-[11px] font-semibold cursor-pointer shrink-0"
               >
                 All
               </button>
             </div>
 
-            <div className="flex items-center justify-between text-xs px-1">
-              <span className="text-slate-600">Withdrawal amount received</span>
-              <span className="font-mono font-bold text-orange-700 tabular-nums">
+            <div className="flex items-center justify-between text-xs px-0.5">
+              <span className="text-[#C89E9D]">Withdrawal amount received</span>
+              <span className="font-mono font-bold text-[#F5A623] tabular-nums">
                 ₹{(Number(wdAmount) || 0).toFixed(2)}
               </span>
             </div>
 
-            {wagerLeft > 0 && (
-              <div className="flex items-center justify-between text-[11px] px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">
-                <span className="font-semibold">Need to bet</span>
-                <span className="font-mono font-bold tabular-nums">₹{wagerLeft.toFixed(2)}</span>
-              </div>
-            )}
-
             <button
               type="submit"
               disabled={wdSubmitting || !activeBeneficiary}
-              className="w-full py-3.5 rounded-full royal-blue-gradient text-white font-bold text-sm hover:opacity-95 disabled:opacity-50 cursor-pointer shadow"
+              className={`w-full py-3 rounded-full text-sm font-semibold transition-all cursor-pointer ${
+                wdSubmitting || !activeBeneficiary
+                  ? 'bg-[#D6DCE8] text-[#C89E9D] cursor-not-allowed'
+                  : 'text-[#2B0C0D] font-bold shadow-md hover:opacity-95'
+              }`}
+              style={
+                wdSubmitting || !activeBeneficiary
+                  ? undefined
+                  : { background: 'linear-gradient(90deg, #FF918B 0%, #FFB7A0 60%, #FFD8BA 100%)' }
+              }
             >
-              {wdSubmitting
-                ? 'Submitting Withdrawal...'
-                : !activeBeneficiary
-                ? 'Bind Payout Method First'
-                : 'Withdraw'}
+              {wdSubmitting ? 'Submitting...' : 'Withdraw'}
             </button>
 
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1.5 leading-relaxed">
-              <div>◆ Need to bet <span className="text-orange-700 font-mono font-bold">₹{wagerLeft.toFixed(2)}</span> to be able to withdraw</div>
-              <div>◆ Withdraw time <span className="text-orange-700 font-mono font-bold">00:00–23:59</span></div>
-              <div>◆ Withdraw range <span className="text-orange-700 font-mono font-bold">₹200.00–₹200,000.00</span></div>
-              <div>◆ Customer Support:{' '}
-                <a
-                  href={supportUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-orange-700 font-bold underline"
-                >
-                  {supportId}
-                </a>
+            {/* Exact Verbatim Rules Box from Video */}
+            <div className="p-4 rounded-xl bg-[#3D1214] border border-[#723234] text-xs text-[#D1AAA8] space-y-2 leading-relaxed">
+              <div className="flex items-start gap-2">
+                <span className="text-[#EE5D52] text-[10px] mt-1">◆</span>
+                <span>
+                  Need to bet <span className="text-[#EE5D52] font-mono">₹{wagerLeft.toFixed(2)}</span> to be able to withdraw
+                </span>
+              </div>
+              <div className="flex items-start gap-2">
+                <span className="text-[#EE5D52] text-[10px] mt-1">◆</span>
+                <span>
+                  Withdraw time <span className="text-[#EE5D52] font-mono">00:00-23:59</span>
+                </span>
+              </div>
+              <div className="flex items-start gap-2">
+                <span className="text-[#EE5D52] text-[10px] mt-1">◆</span>
+                <span>
+                  Inday Remaining Withdrawal Times
+                  <span className="text-[#EE5D52] font-mono">
+                    {Math.max(
+                      0,
+                      3 -
+                        withdrawals.filter((w) => {
+                          const ms = Number(w.createdAtMs || 0);
+                          if (!ms) return false;
+                          const d = new Date(ms);
+                          const now = new Date();
+                          return (
+                            d.getFullYear() === now.getFullYear() &&
+                            d.getMonth() === now.getMonth() &&
+                            d.getDate() === now.getDate() &&
+                            w.status !== 'Rejected'
+                          );
+                        }).length
+                    )}
+                  </span>
+                </span>
+              </div>
+              <div className="flex items-start gap-2">
+                <span className="text-[#EE5D52] text-[10px] mt-1">◆</span>
+                <span>
+                  Withdrawal amount range{' '}
+                  <span className="text-[#EE5D52] font-mono">₹200.00-₹200,000.00</span>
+                </span>
+              </div>
+              <div className="flex items-start gap-2">
+                <span className="text-[#EE5D52] text-[10px] mt-1">◆</span>
+                <span>
+                  Please check your registered bank information again before making a withdrawal. If your registered bank information is incorrect, our company will not be responsible for any losses you may incur.
+                </span>
+              </div>
+              <div className="flex items-start gap-2">
+                <span className="text-[#EE5D52] text-[10px] mt-1">◆</span>
+                <span>
+                  If your registered bank information is incorrect, please contact customer service.
+                </span>
               </div>
             </div>
           </form>
 
-          {/* Withdrawal History */}
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
-            <div className="px-5 py-4 border-b border-slate-200">
-              <h3 className="text-sm font-semibold text-slate-900">Withdrawal history</h3>
+          {/* Bottom Withdrawal history block matching video */}
+          <div className="pt-2 space-y-3">
+            <div className="flex items-center gap-2 text-white">
+              <span className="w-6 h-6 rounded-md bg-gradient-to-br from-[#FF5A52] to-[#C81E1E] inline-flex items-center justify-center">
+                <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 text-white" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <path d="M8 13h8" />
+                  <path d="M8 17h5" />
+                </svg>
+              </span>
+              <h3 className="text-sm font-bold text-white">Withdrawal history</h3>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                    <th className="py-3 px-4">Date</th>
-                    <th className="py-3 px-4">Destination</th>
-                    <th className="py-3 px-4 text-right">Amount</th>
-                    <th className="py-3 px-4 text-right">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {withdrawalRows.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="py-8 text-center text-slate-500">
-                        No withdrawal requests yet.
-                      </td>
-                    </tr>
-                  ) : (
-                    withdrawalRows.map((tx) => {
-                      const isRefund = tx.type === 'Withdrawal Refund' || tx.amount > 0;
-                      const statusLabel =
-                        tx.status === 'Approved'
-                          ? 'Approved (Paid)'
-                          : tx.status === 'Rejected'
-                          ? 'Rejected (Refunded)'
-                          : tx.status;
-                      return (
-                        <tr key={tx.id}>
-                          <td className="py-3 px-4 font-mono text-slate-500 whitespace-nowrap">
-                            {formatDate(tx.createdAt, tx.createdAtMs)}
-                          </td>
-                          <td className="py-3 px-4 text-slate-900">
-                            <div>{tx.description}</div>
-                            {tx.adminNote && (
-                              <div className="text-[11px] text-slate-500 mt-0.5">
-                                Note: {tx.adminNote}
-                              </div>
-                            )}
-                          </td>
-                          <td
-                            className={`py-3 px-4 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
-                              isRefund ? 'text-emerald-600' : 'text-orange-700'
-                            }`}
-                          >
-                            {isRefund ? '+' : '-'}₹
-                            {Math.abs(tx.amount).toLocaleString(undefined, {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            })}
-                          </td>
-                          <td className="py-3 px-4 text-right font-semibold whitespace-nowrap">
-                            <span
-                              className={
-                                tx.status === 'Approved' || tx.status === 'Completed'
-                                  ? 'text-emerald-600'
-                                  : tx.status === 'Processing'
-                                  ? 'text-orange-600'
-                                  : tx.status === 'Pending'
-                                  ? 'text-amber-600'
-                                  : tx.status === 'Cancelled'
-                                  ? 'text-slate-500'
-                                  : 'text-red-600'
-                              }
-                            >
-                              {statusLabel}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
+
+            {withdrawalRows.length === 0 ? (
+              <div className="py-10 text-center space-y-3">
+                <div className="w-16 h-16 mx-auto rounded-2xl bg-[#3D1214] border border-[#602325] inline-flex items-center justify-center text-[#7A3F40]">
+                  <svg viewBox="0 0 24 24" className="w-9 h-9" fill="none" stroke="currentColor" strokeWidth="1.5">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <path d="M8 13h8M8 17h5M14 2v6h6" />
+                  </svg>
+                </div>
+                <div className="text-xs text-[#C87873]">No data</div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {withdrawalRows.slice(0, 5).map((tx) => {
+                  const isRefund = tx.type === 'Withdrawal Refund' || tx.amount > 0;
+                  const statusLabel = displayTxStatus(tx.status);
+                  const cleanNote = (tx.adminNote || '')
+                    .replace(/paid by owner/gi, 'payout completed')
+                    .replace(/admin approval/gi, 'verification')
+                    .trim();
+                  return (
+                    <div
+                      key={tx.id}
+                      className="rounded-xl bg-[#4B1A1C] border border-[#6E2628]/70 px-3.5 py-3 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-white font-semibold truncate">{tx.description}</div>
+                        <div className="text-[10px] font-mono text-[#C89E9D] mt-0.5">
+                          {formatDate(tx.createdAt, tx.createdAtMs)}
+                          {cleanNote ? ` · ${cleanNote}` : ''}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className={`font-mono font-bold tabular-nums ${isRefund ? 'text-emerald-300' : 'text-[#FFB59E]'}`}>
+                          {isRefund ? '+' : '-'}₹
+                          {Math.abs(tx.amount).toLocaleString(undefined, {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </div>
+                        <div
+                          className={`text-[10px] font-bold mt-0.5 ${
+                            statusLabel === 'Success'
+                              ? 'text-emerald-400'
+                              : statusLabel === 'Rejected'
+                              ? 'text-rose-400'
+                              : statusLabel === 'Failed'
+                              ? 'text-orange-300'
+                              : 'text-amber-300'
+                          }`}
+                        >
+                          {statusLabel}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setSubTab('ledger')}
+              className="w-full py-2.5 rounded-full border border-[#B04B48] text-[#E6857F] hover:bg-[#4B1A1C] text-xs font-semibold cursor-pointer"
+            >
+              All History
+            </button>
           </div>
         </div>
       )}
@@ -1826,7 +1908,7 @@ export function WalletPage({
       {subTab === 'ledger' && (
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
           <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <h2 className="text-base font-semibold text-slate-900">Transaction History</h2>
+            <h2 className="text-base font-semibold text-slate-900">Deposit &amp; Withdrawal History</h2>
             <div className="flex flex-wrap items-center gap-3">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1839,7 +1921,7 @@ export function WalletPage({
                 />
               </div>
               <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg">
-                {(['ALL', 'Completed', 'Pending', 'Processing', 'Approved', 'Rejected', 'Cancelled'] as const).map((status) => (
+                {(['ALL', 'Success', 'Failed', 'Rejected'] as const).map((status) => (
                   <button
                     key={status}
                     type="button"
@@ -1872,7 +1954,7 @@ export function WalletPage({
                 {filteredTransactions.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-10 text-center text-slate-500 text-sm">
-                      No matching transactions found.
+                      No matching deposit or withdrawal records found.
                     </td>
                   </tr>
                 ) : (
@@ -1895,20 +1977,8 @@ export function WalletPage({
                           : '₹0.00'}
                       </td>
                       <td className="py-3 px-6 text-right whitespace-nowrap">
-                        <span
-                          className={`text-xs font-semibold ${
-                            tx.status === 'Completed' || tx.status === 'Approved'
-                              ? 'text-emerald-600'
-                              : tx.status === 'Processing'
-                              ? 'text-orange-600'
-                              : tx.status === 'Pending'
-                              ? 'text-amber-600'
-                              : tx.status === 'Cancelled'
-                              ? 'text-slate-500'
-                              : 'text-red-600'
-                          }`}
-                        >
-                          {tx.status}
+                        <span className={`text-xs font-semibold ${txStatusClass(tx.status)}`}>
+                          {displayTxStatus(tx.status)}
                         </span>
                       </td>
                     </tr>

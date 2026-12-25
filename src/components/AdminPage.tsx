@@ -26,6 +26,7 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  Smartphone,
   Sparkles,
   Target,
   Trash2,
@@ -87,6 +88,14 @@ interface AdminPageProps {
 type AdminTab = 'overview' | 'wingo' | 'history365' | 'members' | 'auth' | 'deposits' | 'withdrawals' | 'gifts' | 'receivers' | 'support';
 
 const ADMIN_TOKEN_STORAGE_KEY = 'maharaj_admin_token';
+const ADMIN_CACHED_VIEW_KEY = 'maharaj_admin_cached_view_v1';
+const DEFAULT_DASHBOARD_APK_URL =
+  'https://github.com/rahulputhukkattil06-max/Nexavip/releases/latest/download/MaharajGames.apk';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 function playAlertChime() {
   try {
@@ -251,6 +260,92 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
   const lastAutoRestoreMsRef = useRef(0);
   const soundAlertsRef = useRef(soundAlerts);
   soundAlertsRef.current = soundAlerts;
+
+  // Dashboard PWA Install / Add-to-Home state
+  const [installPromptEvent, setInstallPromptEvent] = useState<BeforeInstallPromptEvent | null>(null);
+  const [isAppInstalled, setIsAppInstalled] = useState(false);
+  const [showInstallGuide, setShowInstallGuide] = useState(false);
+  const [usingCachedSnapshot, setUsingCachedSnapshot] = useState(false);
+  const cacheHydratedRef = useRef(false);
+
+  useEffect(() => {
+    const checkInstalled = () => {
+      const standalone =
+        window.matchMedia?.('(display-mode: standalone)').matches ||
+        Boolean((window.navigator as unknown as { standalone?: boolean }).standalone);
+      setIsAppInstalled(standalone);
+    };
+    checkInstalled();
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPromptEvent(e as BeforeInstallPromptEvent);
+    };
+    const handleInstalled = () => {
+      setIsAppInstalled(true);
+      setInstallPromptEvent(null);
+      setShowInstallGuide(false);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    window.addEventListener('appinstalled', handleInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      window.removeEventListener('appinstalled', handleInstalled);
+    };
+  }, []);
+
+  const handleInstallDashboard = async () => {
+    if (installPromptEvent) {
+      try {
+        await installPromptEvent.prompt();
+        const choice = await installPromptEvent.userChoice;
+        if (choice.outcome === 'accepted') {
+          setIsAppInstalled(true);
+        }
+        setInstallPromptEvent(null);
+        return;
+      } catch {
+        // Fallback to guide modal if prompt throws
+      }
+    }
+    setShowInstallGuide(true);
+  };
+
+  // Immediately hydrate last saved dashboard snapshot so member data never flashes empty on reload/offline
+  useEffect(() => {
+    if (!adminToken || cacheHydratedRef.current) return;
+    cacheHydratedRef.current = true;
+    try {
+      const raw = window.localStorage.getItem(ADMIN_CACHED_VIEW_KEY);
+      if (!raw) return;
+      const cached = JSON.parse(raw) as {
+        users?: UserProfile[];
+        deposits?: DepositRecord[];
+        withdrawals?: WithdrawalRequest[];
+        giftCodes?: GiftCodeRecord[];
+        authLogs?: AuthLogEntry[];
+        recentGameBets?: AdminLiveBetEntry[];
+        recentReferrals?: AdminReferralActivityEntry[];
+        liveSummary?: AdminLiveSummary | null;
+        paymentConfig?: PlatformPaymentConfig;
+        appBaseUrl?: string;
+        savedAtMs?: number;
+      };
+      if (Array.isArray(cached.users) && cached.users.length > 0) setUsers(cached.users);
+      if (Array.isArray(cached.deposits) && cached.deposits.length > 0) setDeposits(cached.deposits);
+      if (Array.isArray(cached.withdrawals) && cached.withdrawals.length > 0) setWithdrawals(cached.withdrawals);
+      if (Array.isArray(cached.giftCodes) && cached.giftCodes.length > 0) setGiftCodes(cached.giftCodes);
+      if (Array.isArray(cached.authLogs) && cached.authLogs.length > 0) setAuthLogs(cached.authLogs);
+      if (Array.isArray(cached.recentGameBets) && cached.recentGameBets.length > 0) setRecentGameBets(cached.recentGameBets);
+      if (Array.isArray(cached.recentReferrals) && cached.recentReferrals.length > 0) setRecentReferrals(cached.recentReferrals);
+      if (cached.liveSummary) setLiveSummary(cached.liveSummary);
+      if (cached.paymentConfig) setPaymentConfig(cached.paymentConfig);
+      if (typeof cached.appBaseUrl === 'string' && cached.appBaseUrl) setAppBaseUrl(cached.appBaseUrl);
+      if (cached.savedAtMs) setLastSyncedAtMs(cached.savedAtMs);
+      setUsingCachedSnapshot(true);
+    } catch {
+      // Ignore corrupt cache
+    }
+  }, [adminToken]);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
@@ -465,12 +560,34 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
             // Ignore storage error
           }
         }
-        setLastSyncedAtMs(Date.now());
+        const syncedMs = Date.now();
+        setLastSyncedAtMs(syncedMs);
+        setUsingCachedSnapshot(false);
+        try {
+          window.localStorage.setItem(
+            ADMIN_CACHED_VIEW_KEY,
+            JSON.stringify({
+              users: nextUsers,
+              deposits: nextDeposits.slice(0, 400),
+              withdrawals: nextWithdrawals.slice(0, 400),
+              giftCodes: (data.giftCodes || []).slice(0, 200),
+              authLogs: (data.authLogs || []).slice(0, 200),
+              recentGameBets: (data.recentGameBets || []).slice(0, 200),
+              recentReferrals: (data.recentReferrals || []).slice(0, 150),
+              liveSummary: data.liveSummary || null,
+              paymentConfig: data.paymentConfig || undefined,
+              appBaseUrl: typeof data.appBaseUrl === 'string' ? data.appBaseUrl : undefined,
+              savedAtMs: syncedMs,
+            })
+          );
+        } catch {
+          // Ignore quota errors
+        }
         if (!silent) {
           await onReloadPublicData();
         }
       } catch {
-        if (!silent) setBannerNotice({ type: 'error', text: 'Network error syncing admin data.' });
+        if (!silent) setBannerNotice({ type: 'error', text: 'Offline — showing last saved member data. Will sync when online.' });
       } finally {
         isSyncingRef.current = false;
         if (!silent) setLoadingData(false);
@@ -1834,7 +1951,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
         body: JSON.stringify({
           withdrawalId: w.id,
           decision,
-          adminNote: decision === 'Approved' ? 'Success · Paid by Owner' : 'Rejected & refunded',
+          adminNote: decision === 'Approved' ? 'Success · Payout completed' : 'Rejected & refunded',
         }),
       });
       const d = (await resp.json()) as { ok?: boolean; error?: string };
@@ -1847,7 +1964,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
         type: 'success',
         text:
           decision === 'Approved'
-            ? `Approved: marked withdrawal ₹${w.amount.toLocaleString()} paid for ${w.userName} (already deducted on request — no double deduction).`
+            ? `Success: marked withdrawal ₹${w.amount.toLocaleString()} completed for ${w.userName}.`
             : `Rejected & refunded +₹${w.amount.toLocaleString()} back to ${w.userName}'s wallet.`,
       });
       await loadAdminData();
@@ -2159,8 +2276,8 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
             </button>
           )}
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-mono text-emerald-700 font-semibold">
-            <span className={`w-2 h-2 rounded-full ${autoTrack ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
-            {autoTrack ? (sseConnected ? 'INSTANT LIVE' : 'LIVE') : 'PAUSED'}
+            <span className={`w-2 h-2 rounded-full ${usingCachedSnapshot ? 'bg-amber-500' : autoTrack ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
+            {usingCachedSnapshot ? 'CACHED' : autoTrack ? (sseConnected ? 'INSTANT LIVE' : 'LIVE') : 'PAUSED'}
             {lastSyncedAtMs ? ` · ${new Date(lastSyncedAtMs).toLocaleTimeString()}` : ''}
           </span>
           <button
@@ -2193,6 +2310,27 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
               Enable Alerts
             </button>
           )}
+          {!isAppInstalled && (
+            <button
+              type="button"
+              onClick={() => void handleInstallDashboard()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm cursor-pointer"
+              title="Install Dashboard to Home Screen (auto-updates live)"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              Add to Home
+            </button>
+          )}
+          <a
+            href={paymentConfig?.apkDownloadUrl?.trim() || DEFAULT_DASHBOARD_APK_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm"
+            title="Download Android APK (always loads latest live updates)"
+          >
+            <Download className="w-3.5 h-3.5" />
+            APK
+          </a>
           <button
             type="button"
             onClick={() => void loadAdminData()}
@@ -5269,6 +5407,52 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                 </div>
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {showInstallGuide && (
+        <div
+          className="fixed inset-0 z-[120] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowInstallGuide(false)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                  <Smartphone className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">Install Dashboard App</h3>
+                  <p className="text-[11px] text-slate-500">Auto-updates automatically with every change</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowInstallGuide(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2.5 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+              <p className="font-bold text-slate-900">Android (Chrome / Edge):</p>
+              <p>Tap the menu icon (⋮) at top-right, then tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</p>
+              <p className="font-bold text-slate-900 pt-1">iPhone / iPad (Safari):</p>
+              <p>Tap the <strong>Share</strong> button at the bottom, then choose <strong>Add to Home Screen</strong>.</p>
+            </div>
+            <a
+              href={paymentConfig?.apkDownloadUrl?.trim() || DEFAULT_DASHBOARD_APK_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm"
+            >
+              <Download className="w-4 h-4" />
+              Download Android APK
+            </a>
           </div>
         </div>
       )}

@@ -4195,11 +4195,10 @@ async function startServer() {
     }
 
     const userBens = store.beneficiaries[user.uid] || [];
-    const hasBankOrUpi = userBens.some((b) => b.type === 'BANK CARD' || b.type === 'UPI');
-    if (!hasBankOrUpi) {
+    const hasBankBound = userBens.some((b) => b.type === 'BANK CARD');
+    if (!hasBankBound) {
       return res.status(403).json({
-        error:
-          'Please bind your Bank Account or UPI ID first (Wallet → Withdraw) before claiming gift codes.',
+        error: 'Please bind your Bank Account first to claim this gift code.',
       });
     }
 

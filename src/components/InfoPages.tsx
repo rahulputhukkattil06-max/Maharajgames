@@ -40,21 +40,22 @@ export function GiftsPage({
   onUserUpdated,
   onSyncAccount,
 }: GiftsPageProps) {
-  const hasBankOrUpi = beneficiaries.some(
-    (b) => b.type === 'BANK CARD' || b.type === 'UPI'
-  );
+  const hasBankBound = beneficiaries.some((b) => b.type === 'BANK CARD');
   const t = getCopy(language).gifts;
   const [code, setCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [needsBankNotice, setNeedsBankNotice] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const handleRedeem = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
-    if (!hasBankOrUpi) {
+    setNeedsBankNotice(false);
+    if (!hasBankBound) {
+      setNeedsBankNotice(true);
       setFeedback({
         type: 'error',
-        text: 'Please bind your Bank Account or UPI ID first (Wallet → Withdraw) before claiming gift codes.',
+        text: 'Please bind your Bank Account first to claim this gift code.',
       });
       return;
     }
@@ -157,29 +158,6 @@ export function GiftsPage({
           </span>
         </div>
 
-        {!hasBankOrUpi && (
-          <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2.5">
-            <div className="flex items-start gap-2">
-              <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-bold">Bank Account or UPI Required</div>
-                <p className="text-[11px] text-amber-800 mt-0.5">
-                  Please bind your <strong>Bank Account</strong> or <strong>UPI ID</strong> in Wallet → Withdraw before claiming a gift code.
-                </p>
-              </div>
-            </div>
-            {onNavigateBind && (
-              <button
-                type="button"
-                onClick={onNavigateBind}
-                className="w-full py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer"
-              >
-                Bind Bank / UPI Account Now
-              </button>
-            )}
-          </div>
-        )}
-
         <input
           type="text"
           value={code}
@@ -190,31 +168,38 @@ export function GiftsPage({
 
         {feedback && (
           <div
-            className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+            className={`p-3 rounded-xl border text-xs space-y-2 ${
               feedback.type === 'success'
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                 : 'bg-red-50 border-red-200 text-red-700'
             }`}
           >
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            ) : (
-              <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+            <div className="flex items-center gap-2">
+              {feedback.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+              )}
+              <span>{feedback.text}</span>
+            </div>
+            {needsBankNotice && onNavigateBind && (
+              <button
+                type="button"
+                onClick={onNavigateBind}
+                className="w-full py-2 rounded-lg bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold text-xs cursor-pointer"
+              >
+                Bind Bank Account Now
+              </button>
             )}
-            <span>{feedback.text}</span>
           </div>
         )}
 
         <button
           type="submit"
-          disabled={submitting || !hasBankOrUpi}
+          disabled={submitting}
           className="w-full py-3.5 rounded-full royal-blue-gradient text-white font-extrabold text-sm hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer shadow-sm"
         >
-          {submitting
-            ? t.receivingBtn
-            : !hasBankOrUpi
-            ? 'Bind Bank or UPI First'
-            : t.receiveBtn}
+          {submitting ? t.receivingBtn : t.receiveBtn}
         </button>
       </form>
 

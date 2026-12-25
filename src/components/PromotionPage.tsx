@@ -22,10 +22,7 @@ import {
 } from 'lucide-react';
 import { AppPage, ReferralEntry, UserProfile } from '../types';
 import { buildReferralUrl, copyToClipboard } from '../utils/appDomain';
-import { DEPOSIT_BONUS_TIERS } from '../utils/depositBonus';
 import { AgentReferralCharts } from './AgentReferralCharts';
-
-const DEPOSIT_BONUS_POSTER_IMG = '/src/assets/images/maharaj_deposit_bonus_poster_1798082423262.jpg';
 
 interface PromotionPageProps {
   user: UserProfile;
@@ -288,22 +285,6 @@ export function PromotionPage({
   return (
     <div className="max-w-3xl mx-auto space-y-5">
       {/* 4-Tab Segmented Header: Agency | Invite reward | Subordinate | Charts */}
-      <a
-        href="https://github.com/rahulputhukkattil06-max/Nexavip/releases/latest/download/MaharajGames.apk"
-        className="flex items-center justify-between gap-3 rounded-2xl border border-orange-300 bg-white p-4 shadow-sm transition-colors hover:bg-orange-50"
-      >
-        <span className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-orange-100 text-orange-700">
-            <Download className="h-5 w-5" />
-          </span>
-          <span>
-            <span className="block text-sm font-bold text-slate-900">Download Maharaj Games for Android</span>
-            <span className="block text-[11px] text-slate-500">Test APK · Internet connection required</span>
-          </span>
-        </span>
-        <ExternalLink className="h-4 w-4 shrink-0 text-orange-700" />
-      </a>
-
       <div className="bg-white border border-orange-200 rounded-full p-1 grid grid-cols-4 gap-1 shadow-xs">
         {(
           [
@@ -353,61 +334,6 @@ export function PromotionPage({
       {/* ======================================================= */}
       {activeTab === 'agency' && (
         <div className="space-y-5">
-          {/* Festive Christmas Deposit Bonus Poster */}
-          <div className="relative rounded-3xl overflow-hidden border border-amber-400/50 bg-gradient-to-br from-[#3b0c0c] via-[#1c0f0a] to-[#0f261b] text-white shadow-xl">
-            <img
-              src={DEPOSIT_BONUS_POSTER_IMG}
-              alt="Maharaj Games Deposit Bonus Poster"
-              referrerPolicy="no-referrer"
-              className="absolute inset-0 w-full h-full object-cover opacity-55 pointer-events-none"
-            />
-            <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-black/45 to-black/75 pointer-events-none" />
-
-            <div className="relative p-5 sm:p-6 space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-amber-300">
-                    <Gift className="w-3.5 h-3.5" />
-                    Christmas Special Offer
-                  </div>
-                  <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white drop-shadow">
-                    Deposit Bonus Rewards
-                  </h2>
-                  <p className="text-xs text-amber-100/90 max-w-md">
-                    Earn instant extra cash on qualifying deposits — or toggle <strong className="text-white">Without Bonus</strong> anytime on deposit for lower wager.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigatePage('wallet')}
-                  className="px-4 py-2.5 rounded-full bg-gradient-to-r from-amber-300 via-amber-400 to-orange-500 text-slate-950 font-black text-xs shadow-lg hover:brightness-105 cursor-pointer whitespace-nowrap"
-                >
-                  Deposit Now
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                {DEPOSIT_BONUS_TIERS.map((tier) => (
-                  <div
-                    key={tier.depositAmount}
-                    className="rounded-xl bg-black/55 backdrop-blur-[2px] border border-amber-300/35 px-3 py-2.5 text-center space-y-0.5"
-                  >
-                    <div className="text-[11px] font-semibold text-orange-100/90">
-                      Deposit {tier.label}
-                    </div>
-                    <div className="text-base sm:text-lg font-mono font-black text-amber-300 tabular-nums leading-tight">
-                      +₹{tier.bonusAmount.toLocaleString()}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-100/80 pt-1 border-t border-amber-300/20">
-                <span>1× wager on credited amount (deposit + bonus, or deposit only without bonus).</span>
-                <span className="font-mono text-amber-300 font-bold">Up to +₹1,250 Free</span>
-              </div>
-            </div>
-          </div>
-
           {/* Hero Commission + Direct vs Team Metrics Card */}
           <div className="royal-blue-gradient text-white rounded-3xl p-6 space-y-5 shadow-lg">
             <div className="flex flex-wrap items-center justify-between gap-3">

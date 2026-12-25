@@ -79,6 +79,8 @@ export function AccountPage({
   const { triggerDownload, showGuideModal, setShowGuideModal } = useAppDownload(apkDownloadUrl);
   const [copiedUid, setCopiedUid] = useState(false);
   const [activeDrawer, setActiveDrawer] = useState<'games' | 'stats' | null>(null);
+  const [gameHistoryFilter, setGameHistoryFilter] = useState<'ALL' | 'Won' | 'Lost'>('ALL');
+  const [gameHistoryQuery, setGameHistoryQuery] = useState('');
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [editName, setEditName] = useState(user.fullName);
   const [editAvatarId, setEditAvatarId] = useState(user.avatarId || DEFAULT_AVATAR_ID);
@@ -369,39 +371,111 @@ export function AccountPage({
         </button>
       </div>
 
-      {/* Expandable History / Stats Drawer */}
-      {activeDrawer === 'games' && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-900">
-            <span>{t.gameHistory}</span>
-            <button type="button" onClick={() => setActiveDrawer(null)} className="text-[#EA580C] cursor-pointer">
-              Close
-            </button>
-          </div>
-          {gameBets.length === 0 ? (
-            <div className="text-xs text-slate-500 py-3">No bets placed yet.</div>
-          ) : (
-            <div className="divide-y divide-slate-100 text-xs">
-              {gameBets.slice(0, 8).map((b) => (
-                <div key={b.id} className="py-2 flex items-center justify-between">
-                  <div>
-                    <div className="font-semibold text-slate-900">
-                      {b.gameId.toUpperCase()} · {b.selection}
-                    </div>
-                    <div className="text-[11px] font-mono text-slate-500">#{b.periodId}</div>
-                  </div>
-                  <div className="text-right font-mono tabular-nums">
-                    <div className="text-slate-900">Bet ₹{b.amount}</div>
-                    <div className={b.status === 'Won' ? 'text-emerald-600 font-bold' : 'text-slate-500'}>
-                      {b.status === 'Won' ? `+₹${b.payout}` : b.status}
-                    </div>
-                  </div>
+      {/* Expandable Full Game History Drawer */}
+      {activeDrawer === 'games' && (() => {
+        const filteredBets = gameBets.filter((b) => {
+          const matchesStatus =
+            gameHistoryFilter === 'ALL'
+              ? true
+              : gameHistoryFilter === 'Won'
+              ? b.status === 'Won'
+              : b.status !== 'Won' && b.status !== 'Pending';
+          const q = gameHistoryQuery.trim().toLowerCase();
+          const matchesQ =
+            !q ||
+            b.gameId.toLowerCase().includes(q) ||
+            String(b.selection || '').toLowerCase().includes(q) ||
+            String(b.periodId || '').toLowerCase().includes(q);
+          return matchesStatus && matchesQ;
+        });
+        const netPnl = totalWonAmount - totalBetVolume;
+        return (
+          <div className="bg-white border border-orange-200 rounded-2xl p-4 space-y-3 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-extrabold text-slate-900">
+                  {t.gameHistory} ({gameBets.length})
                 </div>
-              ))}
+                <div className="text-[11px] font-mono text-slate-500">
+                  Bet ₹{totalBetVolume.toFixed(2)} · Won ₹{totalWonAmount.toFixed(2)} ·{' '}
+                  <span className={netPnl >= 0 ? 'text-emerald-600 font-bold' : 'text-rose-600 font-bold'}>
+                    {netPnl >= 0 ? `+₹${netPnl.toFixed(2)}` : `-₹${Math.abs(netPnl).toFixed(2)}`}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveDrawer(null)}
+                className="text-xs font-bold text-[#EA580C] cursor-pointer"
+              >
+                Close
+              </button>
             </div>
-          )}
-        </div>
-      )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={gameHistoryQuery}
+                onChange={(e) => setGameHistoryQuery(e.target.value)}
+                placeholder="Search game or round..."
+                className="flex-1 min-w-[140px] px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-[#EA580C]"
+              />
+              <div className="flex items-center gap-1 p-0.5 rounded-xl bg-slate-100 border border-slate-200">
+                {(['ALL', 'Won', 'Lost'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setGameHistoryFilter(f)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                      gameHistoryFilter === f ? 'royal-blue-gradient text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    {f === 'ALL' ? 'All' : f}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredBets.length === 0 ? (
+              <div className="text-xs text-slate-500 py-5 text-center">No game records found.</div>
+            ) : (
+              <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-100 text-xs pr-1">
+                {filteredBets.map((b) => (
+                  <div key={b.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 truncate">
+                        {b.gameId.toUpperCase()} · {b.selection}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-500 truncate">
+                        #{b.periodId}
+                        {b.createdAtMs ? ` · ${new Date(b.createdAtMs).toLocaleString()}` : ''}
+                      </div>
+                    </div>
+                    <div className="text-right font-mono tabular-nums shrink-0">
+                      <div className="text-slate-800 font-semibold">Bet ₹{Number(b.amount || 0).toFixed(2)}</div>
+                      <div
+                        className={
+                          b.status === 'Won'
+                            ? 'text-emerald-600 font-extrabold'
+                            : b.status === 'Pending'
+                            ? 'text-amber-600 font-bold'
+                            : 'text-rose-500 font-semibold'
+                        }
+                      >
+                        {b.status === 'Won'
+                          ? `+₹${Number(b.payout || 0).toFixed(2)}`
+                          : b.status === 'Pending'
+                          ? 'Pending'
+                          : 'Lost'}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {activeDrawer === 'stats' && (
         <div className="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-3 gap-3 text-center shadow-sm">

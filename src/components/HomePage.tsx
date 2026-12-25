@@ -34,6 +34,7 @@ import slotsYggImg from '../assets/images/slots_ygg.jpg';
 import slotsEvolutionImg from '../assets/images/slots_evolution.jpg';
 import slotsCq9Img from '../assets/images/slots_cq9.jpg';
 import slotsMgImg from '../assets/images/slots_mg.jpg';
+import { SLOTS_CATALOG, TOTAL_SLOTS_GAMES } from '../data/slotsCatalog';
 
 const LotteryGames = lazy(() =>
   import('./games/LotteryGames').then((m) => ({ default: m.LotteryGames }))
@@ -441,6 +442,19 @@ const SLOTS_PROVIDERS: {
   { id: 'microgaming', name: 'Microgaming', image: slotsMgImg },
 ];
 
+const CASINO_TABLES: {
+  id: string;
+  title: string;
+  image: string;
+}[] = [
+  { id: 'auto_lightning_roulette', title: 'AUTO LIGHTNING ROULETTE', image: '/assets/casino/auto_lightning_roulette.jpg' },
+  { id: 'dragon_tiger', title: 'DRAGON TIGER', image: '/assets/casino/dragon_tiger.jpg' },
+  { id: 'andar_bahar', title: 'ANDAR BAHAR', image: '/assets/casino/andar_bahar.jpg' },
+  { id: 'baccarat', title: 'BACCARAT', image: '/assets/casino/baccarat.jpg' },
+  { id: 'win_teree_cards', title: 'WIN TEREE CARDS', image: '/assets/casino/win_teree_cards.jpg' },
+  { id: 'sedie', title: 'SEDIE', image: '/assets/casino/sedie.jpg' },
+];
+
 const TICKER_GAMES = [
   'WinGo 30S',
   'Aviator',
@@ -484,8 +498,12 @@ export function HomePage({
   onNavigatePage,
 }: HomePageProps) {
   const [category, setCategory] = useState<LobbyCategory>('popular');
+  const [activeSlotProvider, setActiveSlotProvider] = useState<string>('jili');
   const [refreshing, setRefreshing] = useState(false);
-  const [maintenanceModal, setMaintenanceModal] = useState<'slots' | 'casino' | null>(null);
+  const [maintenanceModal, setMaintenanceModal] = useState<{
+    kind: 'slots' | 'casino';
+    gameTitle?: string;
+  } | null>(null);
   const [joinConfirmGame, setJoinConfirmGame] = useState<'aviator' | 'cricket' | null>(null);
   const [liveRankings, setLiveRankings] = useState(() => [
     { id: '934912', name: 'member9349***', amount: 48920, delta: 420 },
@@ -822,14 +840,6 @@ export function HomePage({
             key={tab.id}
             type="button"
             onClick={() => {
-              if (tab.id === 'slots') {
-                setMaintenanceModal('slots');
-                return;
-              }
-              if (tab.id === 'casino') {
-                setMaintenanceModal('casino');
-                return;
-              }
               setCategory(tab.id);
             }}
             className={`px-4 py-2 rounded-full text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition-all ${
@@ -884,77 +894,212 @@ export function HomePage({
         </section>
       )}
 
-      {/* SLOTS 10-PROVIDER GRID (Exact Uploaded Artwork) + CASINO MAINTENANCE */}
-      {showAll && (
-        <section className="rounded-3xl bg-[#2A090C] border border-[#4D161A] p-3.5 sm:p-4 space-y-3 shadow-lg">
+      {/* SLOTS 10-PROVIDER GRID (Exact Uploaded Artwork) + FULL GAME BROWSER */}
+      {(showAll || category === 'slots') && (
+        <section className="rounded-3xl bg-[#2A090C] border border-[#4D161A] p-3.5 sm:p-4 space-y-3.5 shadow-lg">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <Gamepad2 className="w-5 h-5 text-[#FBBF24]" />
               <h2 className="text-base sm:text-lg font-extrabold text-white">Slots</h2>
               <span className="px-2.5 py-0.5 rounded-md bg-[#4A1C1F] border border-[#7A2D32] text-[10px] font-extrabold tracking-wide text-[#F3D1D1]">
-                ALL 10
+                {category === 'slots' ? `${TOTAL_SLOTS_GAMES} GAMES` : 'ALL 10'}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setMaintenanceModal('slots')}
-                aria-label="Previous slots"
-                className="w-7 h-7 rounded-lg bg-[#9F2D2D] hover:bg-[#B93838] text-white flex items-center justify-center cursor-pointer shadow-xs"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setMaintenanceModal('slots')}
-                aria-label="Next slots"
-                className="w-7 h-7 rounded-lg bg-[#9F2D2D] hover:bg-[#B93838] text-white flex items-center justify-center cursor-pointer shadow-xs"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
+              {category === 'slots' ? (
+                <button
+                  type="button"
+                  onClick={() => setCategory('popular')}
+                  className="px-2.5 py-1 rounded-lg bg-[#4A1C1F] hover:bg-[#6A262A] text-[11px] font-bold text-amber-200 cursor-pointer"
+                >
+                  All Games
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setCategory('slots')}
+                    aria-label="Browse all slots"
+                    className="w-7 h-7 rounded-lg bg-[#9F2D2D] hover:bg-[#B93838] text-white flex items-center justify-center cursor-pointer shadow-xs"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCategory('slots')}
+                    aria-label="Browse all slots"
+                    className="w-7 h-7 rounded-lg bg-[#9F2D2D] hover:bg-[#B93838] text-white flex items-center justify-center cursor-pointer shadow-xs"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            {SLOTS_PROVIDERS.map((prov) => (
+          {category === 'popular' ? (
+            <>
+              <div className="grid grid-cols-2 gap-2.5">
+                {SLOTS_PROVIDERS.map((prov) => (
+                  <button
+                    key={prov.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveSlotProvider(prov.id);
+                      setCategory('slots');
+                    }}
+                    aria-label={`${prov.name} Slots`}
+                    className="group relative aspect-[362/116] w-full rounded-lg overflow-hidden bg-[#180709] border border-white/10 hover:border-amber-400/80 shadow-md transition-all cursor-pointer p-0"
+                  >
+                    <img
+                      src={prov.image}
+                      alt={prov.name}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                    />
+                  </button>
+                ))}
+              </div>
+
               <button
-                key={prov.id}
                 type="button"
-                onClick={() => setMaintenanceModal('slots')}
-                aria-label={`${prov.name} Slots`}
-                className="group relative aspect-[362/116] w-full rounded-lg overflow-hidden bg-[#180709] border border-white/10 hover:border-amber-400/80 shadow-md transition-all cursor-pointer p-0"
+                onClick={() => setCategory('casino')}
+                className="w-full rounded-xl p-3 bg-gradient-to-r from-[#0B0B10] via-[#191622] to-[#262030] border border-amber-500/35 text-left flex items-center justify-between gap-3 shadow-md hover:border-amber-400 transition-all cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-400 flex items-center justify-center shrink-0">
+                    <Crown className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-black text-white leading-tight">
+                      Live Casino
+                    </div>
+                    <div className="text-[11px] text-zinc-400">
+                      {CASINO_TABLES.length} live tables · Tap to explore
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-amber-400 shrink-0" />
+              </button>
+            </>
+          ) : (
+            <div className="space-y-3">
+              {/* Provider Switcher Strip */}
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {SLOTS_PROVIDERS.map((prov) => {
+                  const selected = activeSlotProvider === prov.id;
+                  const count = (SLOTS_CATALOG[prov.id] || []).length;
+                  return (
+                    <button
+                      key={prov.id}
+                      type="button"
+                      onClick={() => setActiveSlotProvider(prov.id)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap shrink-0 border transition-all cursor-pointer flex items-center gap-1.5 ${
+                        selected
+                          ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-black border-amber-300 shadow'
+                          : 'bg-[#1A0507] border-[#5D1F24] text-rose-100/85 hover:border-amber-400/60'
+                      }`}
+                    >
+                      <span>{prov.name.split(' ')[0]}</span>
+                      <span className={`font-mono text-[10px] ${selected ? 'text-black/80' : 'text-amber-300/80'}`}>
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Active Provider Banner */}
+              {(() => {
+                const currentProv = SLOTS_PROVIDERS.find((p) => p.id === activeSlotProvider) || SLOTS_PROVIDERS[0];
+                const games = SLOTS_CATALOG[currentProv.id] || [];
+                return (
+                  <div className="space-y-3">
+                    <div className="relative h-20 rounded-xl overflow-hidden border border-amber-400/30 bg-[#180709]">
+                      <img
+                        src={currentProv.image}
+                        alt={currentProv.name}
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-r from-black/85 via-black/40 to-transparent flex items-center px-4">
+                        <div>
+                          <div className="text-sm sm:text-base font-black text-white">{currentProv.name}</div>
+                          <div className="text-[11px] font-semibold text-amber-300">
+                            {games.length} Slot Games · Tap any game to launch
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-6 gap-2.5">
+                      {games.map((slot) => (
+                        <button
+                          key={slot.id}
+                          type="button"
+                          onClick={() =>
+                            setMaintenanceModal({ kind: 'slots', gameTitle: `${currentProv.name} · ${slot.title}` })
+                          }
+                          className="group relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#180709] border border-white/10 hover:border-amber-400 shadow-md transition-all cursor-pointer p-0"
+                        >
+                          <img
+                            src={slot.image}
+                            alt={slot.title}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* LIVE CASINO LOBBY */}
+      {category === 'casino' && (
+        <section className="rounded-3xl bg-[#2C0304] border border-[#6E2628]/60 p-3.5 sm:p-4 space-y-3.5 shadow-xl">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="w-7 h-5 rounded-md bg-gradient-to-br from-[#FF5A52] to-[#C81E1E] inline-flex items-center justify-center shadow-sm">
+                <span className="w-0 h-0 border-l-[6px] border-l-white border-y-[4px] border-y-transparent ml-0.5" />
+              </span>
+              <h2 className="text-base sm:text-lg font-extrabold text-[#FCE6E0]">Casino</h2>
+              <span className="px-2.5 py-0.5 rounded-md bg-[#4A1416] border border-[#7A3234]/60 text-[11px] font-bold text-[#F3B1A8]">
+                ALL {CASINO_TABLES.length}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCategory('popular')}
+              className="px-2.5 py-1 rounded-lg bg-[#5A1E20] hover:bg-[#702628] text-[11px] font-bold text-[#FAD2C8] cursor-pointer"
+            >
+              All Games
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+            {CASINO_TABLES.map((table) => (
+              <button
+                key={table.id}
+                type="button"
+                onClick={() => setMaintenanceModal({ kind: 'casino', gameTitle: table.title })}
+                className="group relative aspect-[232/314] rounded-xl overflow-hidden bg-[#1D0203] border border-[#6E2628]/50 hover:border-[#FF9A8B] shadow-md transition-transform hover:-translate-y-0.5 cursor-pointer"
+                aria-label={table.title}
               >
                 <img
-                  src={prov.image}
-                  alt={prov.name}
+                  src={table.image}
+                  alt={table.title}
                   loading="lazy"
-                  decoding="async"
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
                 />
               </button>
             ))}
           </div>
-
-          <button
-            type="button"
-            onClick={() => setMaintenanceModal('casino')}
-            className="w-full rounded-xl p-3 bg-gradient-to-r from-[#0B0B10] via-[#191622] to-[#262030] border border-amber-500/35 text-left flex items-center justify-between gap-3 shadow-md hover:border-amber-400 transition-all cursor-pointer"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-400 flex items-center justify-center shrink-0">
-                <AlertTriangle className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-sm font-black text-white leading-tight">
-                  Live Casino
-                </div>
-                <div className="text-[11px] text-zinc-400">
-                  Scheduled maintenance · Tap for status
-                </div>
-              </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-amber-400 shrink-0" />
-          </button>
         </section>
       )}
 
@@ -1289,12 +1434,15 @@ export function HomePage({
                 Maintenance Notice
               </div>
               <h3 className="text-xl font-black text-white">
-                {maintenanceModal === 'casino'
+                {maintenanceModal.kind === 'casino'
                   ? 'Casino Server Under Maintenance'
                   : 'Slots Server Under Maintenance'}
               </h3>
+              {maintenanceModal.gameTitle && (
+                <div className="text-xs font-bold text-amber-300">{maintenanceModal.gameTitle}</div>
+              )}
               <p className="text-xs text-zinc-400 leading-relaxed">
-                Our {maintenanceModal === 'casino' ? 'live casino' : 'slots'} server is currently undergoing scheduled maintenance to bring you a faster and smoother experience. Please check back soon — all other games are live 24/7!
+                This {maintenanceModal.kind === 'casino' ? 'live casino' : 'slots'} server is currently under maintenance. Please try again later — all other games are live 24/7!
               </p>
             </div>
             <button

@@ -986,10 +986,6 @@ function MaharajGamesApp() {
                 onUserUpdated={handleUserPartialUpdate}
                 onSyncAccount={refreshAccount}
                 customDomainUrl={paymentConfig.customDomainUrl}
-                officialChannelUrl={paymentConfig.officialChannelUrl}
-                officialChannelId={paymentConfig.officialChannelId}
-                supportChannelUrl={paymentConfig.supportChannelUrl}
-                supportId={paymentConfig.supportId}
               />
             )}
 
@@ -1060,7 +1056,6 @@ function MaharajGamesApp() {
                 paymentConfig={paymentConfig}
                 beneficiaries={beneficiaries}
                 onBack={() => navigateTo('account')}
-                onOpenLiveSupport={() => navigateTo('support')}
                 onBeneficiariesUpdated={setBeneficiaries}
               />
             )}
