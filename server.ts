@@ -8,6 +8,9 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
 import { Pool, type PoolClient } from 'pg';
+import { count, eq } from 'drizzle-orm';
+import { getCloudSqlDb, getCloudSqlPool, isCloudSqlConfigured } from './src/db/index.ts';
+import { maharajStoreState, maharajStoreDailySnapshots } from './src/db/schema.ts';
 
 dotenv.config();
 
@@ -1202,6 +1205,9 @@ function broadcastAdminUpdate(reason: string = 'update') {
   }, 800);
 }
 
+let cachedBackupUserCount: number | null = null;
+let cachedLastGoodUserCount: number | null = null;
+
 function getExistingBackupUserCount(filePath: string): number {
   const existing = parseStoreCandidate(filePath);
   if (!existing || !existing.users || typeof existing.users !== 'object') return 0;
@@ -1226,17 +1232,24 @@ function saveStore(reason: string = 'save') {
 
     writeJsonAtomic(STORE_PATH, serialized);
 
-    const existingBackupUsers = getExistingBackupUserCount(STORE_BACKUP_PATH);
-    if (allowShrink || currentUserCount >= existingBackupUsers) {
+    if (cachedBackupUserCount === null) {
+      cachedBackupUserCount = getExistingBackupUserCount(STORE_BACKUP_PATH);
+    }
+    if (allowShrink || currentUserCount >= cachedBackupUserCount) {
       writeJsonAtomic(STORE_BACKUP_PATH, serialized);
+      cachedBackupUserCount = currentUserCount;
     }
 
     if (reason === 'reset') {
       writeJsonAtomic(STORE_LAST_GOOD_PATH, serialized);
+      cachedLastGoodUserCount = currentUserCount;
     } else if (currentUserCount > 0) {
-      const existingLastGoodUsers = getExistingBackupUserCount(STORE_LAST_GOOD_PATH);
-      if (allowShrink || currentUserCount >= existingLastGoodUsers) {
+      if (cachedLastGoodUserCount === null) {
+        cachedLastGoodUserCount = getExistingBackupUserCount(STORE_LAST_GOOD_PATH);
+      }
+      if (allowShrink || currentUserCount >= cachedLastGoodUserCount) {
         writeJsonAtomic(STORE_LAST_GOOD_PATH, serialized);
+        cachedLastGoodUserCount = currentUserCount;
       }
     }
   } catch (err) {
@@ -1267,6 +1280,8 @@ function sanitizeDatabaseUrl(raw: string): string {
 }
 
 const DATABASE_URL = sanitizeDatabaseUrl(process.env.DATABASE_URL || '');
+const CLOUD_SQL_CONFIGURED = isCloudSqlConfigured();
+const PG_CONFIGURED = CLOUD_SQL_CONFIGURED || DATABASE_URL.length > 0;
 let pgPool: Pool | null = null;
 let pgConnected = false;
 let pgRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1277,6 +1292,9 @@ let pgDailyCount = 0;
 let pgSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let pgSyncInFlight = false;
 let pgPendingReason: string | null = null;
+let cloudSqlHydrated = false;
+let cloudSqlHydratePromise: Promise<void> | null = null;
+let cloudSqlLastHydrateAttemptMs = 0;
 
 function isLocalDbUrl(url: string): boolean {
   return /@(?:localhost|127\.0\.0\.1|\:\:1)(?:[:/]|$)/i.test(url);
@@ -1284,7 +1302,7 @@ function isLocalDbUrl(url: string): boolean {
 
 function getStorageStatus() {
   return {
-    postgresConfigured: DATABASE_URL.length > 0,
+    postgresConfigured: PG_CONFIGURED,
     postgresConnected: pgConnected,
     postgresLastSyncAtMs: pgLastSyncAtMs,
     postgresLastError: pgLastError,
@@ -1378,8 +1396,79 @@ function applyParsedStoreIntoMemory(parsed: Partial<StoreState>) {
   store.registeredIpHashes = Array.from(registeredIpHashes);
 }
 
+async function ensureCloudSqlHydrated(): Promise<void> {
+  if (!CLOUD_SQL_CONFIGURED) return;
+  if (cloudSqlHydrated) return;
+  if (cloudSqlHydratePromise) {
+    await cloudSqlHydratePromise;
+    return;
+  }
+  const now = Date.now();
+  if (cloudSqlLastHydrateAttemptMs > 0 && now - cloudSqlLastHydrateAttemptMs < 15000) {
+    return;
+  }
+  cloudSqlLastHydrateAttemptMs = now;
+  cloudSqlHydratePromise = (async () => {
+    try {
+      const pool = getCloudSqlPool();
+      if (!pool) return;
+      pgPool = pool;
+      const db = getCloudSqlDb();
+      if (!db) return;
+
+      const stateRows = await db
+        .select({
+          payload: maharajStoreState.payload,
+          userCount: maharajStoreState.userCount,
+        })
+        .from(maharajStoreState)
+        .where(eq(maharajStoreState.id, 'live'))
+        .limit(1);
+
+      const countRows = await db
+        .select({ cnt: count() })
+        .from(maharajStoreDailySnapshots);
+
+      pgConnected = true;
+      pgDailyCount = Number(countRows[0]?.cnt || 0);
+      pgLastError = null;
+
+      if (stateRows.length > 0 && stateRows[0].payload && typeof stateRows[0].payload === 'object') {
+        const dbStore = stateRows[0].payload as Partial<StoreState>;
+        const dbScore = scoreStoreCandidate(dbStore);
+        const localScore = scoreStoreCandidate(store);
+        if (dbScore >= localScore && dbScore > 0) {
+          applyParsedStoreIntoMemory(dbStore);
+          saveStore('pg_restore');
+          const c = getStoreCountsForPersistence(store);
+          pgUserCount = c.userCount;
+          pgLastSyncAtMs = Date.now();
+          console.log(`[maharaj_pg] Auto-restored ${c.userCount} users / ${c.depositCount} deposits / ${c.withdrawalCount} withdrawals from Cloud SQL.`);
+        } else {
+          pgUserCount = Number(stateRows[0].userCount || 0);
+        }
+      }
+      cloudSqlHydrated = true;
+    } catch (err) {
+      pgConnected = false;
+      pgLastError = err instanceof Error ? err.message : 'Unable to reach Cloud SQL database.';
+      console.error('[maharaj_pg] lazy hydration error:', pgLastError);
+    } finally {
+      cloudSqlHydratePromise = null;
+    }
+  })();
+  await cloudSqlHydratePromise;
+}
+
 async function flushPostgresSync(reason: string = 'save'): Promise<boolean> {
+  if (CLOUD_SQL_CONFIGURED) {
+    await ensureCloudSqlHydrated();
+    if (!pgPool) pgPool = getCloudSqlPool();
+  }
   if (!pgPool || !pgConnected) return false;
+  if (CLOUD_SQL_CONFIGURED && !cloudSqlHydrated && reason !== 'force' && reason !== 'restore') {
+    return false;
+  }
   if (pgSyncInFlight) {
     pgPendingReason = reason;
     return false;
@@ -1476,6 +1565,7 @@ function schedulePostgresSync(reason: string = 'save') {
 }
 
 function schedulePostgresRetry() {
+  if (CLOUD_SQL_CONFIGURED) return;
   if (!DATABASE_URL || pgConnected || pgRetryTimer) return;
   pgRetryTimer = setTimeout(() => {
     pgRetryTimer = null;
@@ -1484,6 +1574,14 @@ function schedulePostgresRetry() {
 }
 
 async function initPostgresAndRestore(): Promise<void> {
+  if (CLOUD_SQL_CONFIGURED) {
+    // Bind pool lazily without eager startup probes or reconnect loops.
+    pgPool = getCloudSqlPool();
+    pgConnected = Boolean(pgPool);
+    pgLastError = null;
+    console.log('[maharaj_pg] Cloud SQL configured — lazy hydration active.');
+    return;
+  }
   if (!DATABASE_URL) return;
   if (!/^postgres(?:ql)?:\/\//i.test(DATABASE_URL)) {
     pgConnected = false;
@@ -1670,6 +1768,39 @@ function verifyRememberToken(token?: string): string | null {
 
 function normalizePhoneNumber(raw: string): string {
   return raw.replace(/[^\d]/g, '');
+}
+
+function findUserByNormalizedPhone(normPhone: string): StoredPhoneUser | undefined {
+  if (!normPhone) return undefined;
+  const directUid = store.phoneIndex[normPhone];
+  if (directUid && store.users[directUid]) return store.users[directUid];
+
+  const stripped = normPhone.replace(/^0+/, '');
+  if (stripped && store.phoneIndex[stripped] && store.users[store.phoneIndex[stripped]]) {
+    return store.users[store.phoneIndex[stripped]];
+  }
+  if (stripped.length === 10) {
+    const withIndia = store.phoneIndex[`91${stripped}`];
+    if (withIndia && store.users[withIndia]) return store.users[withIndia];
+  }
+  if (stripped.length === 12 && stripped.startsWith('91')) {
+    const local10 = stripped.slice(2);
+    const localUid = store.phoneIndex[local10];
+    if (localUid && store.users[localUid]) return store.users[localUid];
+  }
+  if (stripped.length >= 10) {
+    const tail10 = stripped.slice(-10);
+    let matched: StoredPhoneUser | undefined;
+    for (const u of Object.values(store.users)) {
+      const uNorm = (u.normalizedPhone || normalizePhoneNumber(u.mobile || '')).replace(/^0+/, '');
+      if (uNorm.length >= 10 && uNorm.slice(-10) === tail10) {
+        if (matched && matched.uid !== u.uid) return undefined; // Ambiguous suffix
+        matched = u;
+      }
+    }
+    return matched;
+  }
+  return undefined;
 }
 
 function sanitizePublicUser(u: StoredPhoneUser) {
@@ -2120,9 +2251,21 @@ async function startServer() {
       ok: true,
       service: 'Maharaj Games API',
       persistentDb: pgConnected,
-      dbConfigured: DATABASE_URL.length > 0,
+      dbConfigured: PG_CONFIGURED,
     });
   });
+
+  if (CLOUD_SQL_CONFIGURED) {
+    app.use('/api', async (req, _res, next) => {
+      if (req.path === '/health') return next();
+      try {
+        await ensureCloudSqlHydrated();
+      } catch {
+        // Proceed gracefully; routes read current in-memory state and surface pgLastError if needed.
+      }
+      return next();
+    });
+  }
 
   app.get('/api/payment-config', (_req, res) => {
     const publicCfg = getPublicPaymentConfig();
@@ -2412,8 +2555,7 @@ async function startServer() {
     if (typeof password !== 'string' || !password) {
       return res.status(400).json({ error: 'Password is required.' });
     }
-    const uid = store.phoneIndex[normPhone];
-    const user = uid ? store.users[uid] : undefined;
+    const user = findUserByNormalizedPhone(normPhone);
     if (!user || !verifySecret(password, user.passwordCreds)) {
       return res.status(401).json({ error: 'Invalid mobile number or password.' });
     }
@@ -7673,9 +7815,14 @@ async function startServer() {
     if (!verifyAdminToken(req.headers.authorization)) {
       return res.status(401).json({ error: 'Unauthorized admin session.' });
     }
+    if (CLOUD_SQL_CONFIGURED) {
+      await ensureCloudSqlHydrated();
+      if (!pgPool) pgPool = getCloudSqlPool();
+      if (pgPool && !pgConnected) pgConnected = true;
+    }
     if (!pgPool || !pgConnected) {
       return res.status(400).json({
-        error: 'DATABASE_URL is not connected on this server yet. Add a free Neon/Supabase/Render PostgreSQL DATABASE_URL environment variable.',
+        error: 'PostgreSQL database is not connected on this server yet.',
       });
     }
     const ok = await flushPostgresSync('force');
@@ -7689,8 +7836,12 @@ async function startServer() {
     if (!verifyAdminToken(req.headers.authorization)) {
       return res.status(401).json({ error: 'Unauthorized admin session.' });
     }
+    if (CLOUD_SQL_CONFIGURED) {
+      await ensureCloudSqlHydrated();
+      if (!pgPool) pgPool = getCloudSqlPool();
+    }
     if (!pgPool || !pgConnected) {
-      return res.status(400).json({ error: 'DATABASE_URL is not connected on this server.' });
+      return res.status(400).json({ error: 'PostgreSQL database is not connected on this server.' });
     }
     const { dayKey } = (req.body || {}) as { dayKey?: string };
     try {
@@ -8276,7 +8427,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/backup-restore', (req, res) => {
+  app.post('/api/admin/backup-restore', async (req, res) => {
     if (!verifyAdminToken(req.headers.authorization)) {
       return res.status(401).json({ error: 'Unauthorized admin session.' });
     }
@@ -8591,6 +8742,9 @@ async function startServer() {
     }
 
     saveStore('restore');
+    if (pgPool && pgConnected) {
+      await flushPostgresSync('restore');
+    }
     const totalDeposits = Object.values(store.deposits).reduce((acc, arr) => acc + arr.length, 0);
     return res.json({
       ok: true,
@@ -8612,7 +8766,7 @@ async function startServer() {
       envControlled: envPasscode.length > 0,
       needsSetup: envPasscode.length === 0 && claimedAdminCreds === null,
       authenticated: isAuthed,
-      databaseConfigured: DATABASE_URL.length > 0,
+      databaseConfigured: PG_CONFIGURED,
       databaseConnected: pgConnected,
     });
   });
@@ -8778,9 +8932,9 @@ async function startServer() {
     console.log(`Maharaj Games server running on http://0.0.0.0:${PORT}`);
   });
 
-  // Periodic safety flush to PostgreSQL (recovers from any transient network blip)
+  // Periodic safety flush to PostgreSQL (only after hydration finishes)
   const pgHeartbeatTimer = setInterval(() => {
-    if (pgPool && pgConnected) {
+    if (pgPool && pgConnected && (!CLOUD_SQL_CONFIGURED || cloudSqlHydrated)) {
       void flushPostgresSync('heartbeat');
     }
   }, 5 * 60 * 1000);
@@ -8798,7 +8952,7 @@ async function startServer() {
     }
     try {
       saveStore('shutdown');
-      if (pgPool && pgConnected) {
+      if (pgPool && pgConnected && (!CLOUD_SQL_CONFIGURED || cloudSqlHydrated)) {
         await flushPostgresSync('shutdown');
         await pgPool.end().catch(() => undefined);
       }

@@ -54,6 +54,7 @@ import {
 } from '../types';
 import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from '../firebase';
 import {
+  clearCloudBackupHashCache,
   CloudBackupSummary,
   deleteUserRecordFromCloudBackup,
   fetchCloudBackupMeta,
@@ -91,6 +92,32 @@ const ADMIN_TOKEN_STORAGE_KEY = 'maharaj_admin_token';
 const ADMIN_CACHED_VIEW_KEY = 'maharaj_admin_cached_view_v1';
 const DEFAULT_DASHBOARD_APK_URL =
   'https://github.com/rahulputhukkattil06-max/Nexavip/releases/latest/download/MaharajGames.apk';
+
+interface CachedAdminView {
+  users?: UserProfile[];
+  deposits?: DepositRecord[];
+  withdrawals?: WithdrawalRequest[];
+  giftCodes?: GiftCodeRecord[];
+  authLogs?: AuthLogEntry[];
+  recentGameBets?: AdminLiveBetEntry[];
+  recentReferrals?: AdminReferralActivityEntry[];
+  liveSummary?: AdminLiveSummary | null;
+  paymentConfig?: PlatformPaymentConfig;
+  appBaseUrl?: string;
+  savedAtMs?: number;
+}
+
+function readCachedAdminView(): CachedAdminView | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(ADMIN_CACHED_VIEW_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedAdminView;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -146,24 +173,44 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
   const [confirmPasscodeInput, setConfirmPasscodeInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
 
+  const initialCacheRef = useRef<CachedAdminView | null | undefined>(undefined);
+  if (initialCacheRef.current === undefined) {
+    initialCacheRef.current = adminToken ? readCachedAdminView() : null;
+  }
+  const initialCache = initialCacheRef.current;
+
   const [tab, setTab] = useState<AdminTab>('overview');
   const [loadingData, setLoadingData] = useState(false);
   const [autoTrack, setAutoTrack] = useState(true);
   const [soundAlerts, setSoundAlerts] = useState(true);
-  const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(null);
+  const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(() => initialCache?.savedAtMs || null);
   const [liveAlertQueue, setLiveAlertQueue] = useState<
     Array<{ id: string; kind: 'withdrawal' | 'deposit'; message: string; timeMs: number }>
   >([]);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
-  const [users, setUsers] = useState<UserProfile[]>([]);
-  const [deposits, setDeposits] = useState<DepositRecord[]>([]);
-  const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
-  const [giftCodes, setGiftCodes] = useState<GiftCodeRecord[]>([]);
-  const [authLogs, setAuthLogs] = useState<AuthLogEntry[]>([]);
-  const [recentGameBets, setRecentGameBets] = useState<AdminLiveBetEntry[]>([]);
-  const [recentReferrals, setRecentReferrals] = useState<AdminReferralActivityEntry[]>([]);
-  const [liveSummary, setLiveSummary] = useState<AdminLiveSummary | null>(null);
+  const [users, setUsers] = useState<UserProfile[]>(() =>
+    Array.isArray(initialCache?.users) ? initialCache.users : []
+  );
+  const [deposits, setDeposits] = useState<DepositRecord[]>(() =>
+    Array.isArray(initialCache?.deposits) ? initialCache.deposits : []
+  );
+  const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>(() =>
+    Array.isArray(initialCache?.withdrawals) ? initialCache.withdrawals : []
+  );
+  const [giftCodes, setGiftCodes] = useState<GiftCodeRecord[]>(() =>
+    Array.isArray(initialCache?.giftCodes) ? initialCache.giftCodes : []
+  );
+  const [authLogs, setAuthLogs] = useState<AuthLogEntry[]>(() =>
+    Array.isArray(initialCache?.authLogs) ? initialCache.authLogs : []
+  );
+  const [recentGameBets, setRecentGameBets] = useState<AdminLiveBetEntry[]>(() =>
+    Array.isArray(initialCache?.recentGameBets) ? initialCache.recentGameBets : []
+  );
+  const [recentReferrals, setRecentReferrals] = useState<AdminReferralActivityEntry[]>(() =>
+    Array.isArray(initialCache?.recentReferrals) ? initialCache.recentReferrals : []
+  );
+  const [liveSummary, setLiveSummary] = useState<AdminLiveSummary | null>(() => initialCache?.liveSummary || null);
   const [archive365, setArchive365] = useState<Archive365Payload | null>(null);
   const [archiveRange, setArchiveRange] = useState<
     '365d' | '90d' | '30d' | '7d' | 'today' | 'yesterday' | 'custom'
@@ -172,8 +219,10 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
   const [archiveToDate, setArchiveToDate] = useState('');
   const [authFilter, setAuthFilter] = useState<'all' | 'register' | 'login' | 'remember-login' | 'logout'>('all');
   const [giftFilter, setGiftFilter] = useState<'all' | 'available' | 'claimed'>('available');
-  const [paymentConfig, setPaymentConfig] = useState<PlatformPaymentConfig>(DEFAULT_PLATFORM_PAYMENT_CONFIG);
-  const [appBaseUrl, setAppBaseUrl] = useState('');
+  const [paymentConfig, setPaymentConfig] = useState<PlatformPaymentConfig>(
+    () => initialCache?.paymentConfig || DEFAULT_PLATFORM_PAYMENT_CONFIG
+  );
+  const [appBaseUrl, setAppBaseUrl] = useState(() => initialCache?.appBaseUrl || '');
   const [rzpKeySecretInput, setRzpKeySecretInput] = useState('');
   const [rzpWebhookSecretInput, setRzpWebhookSecretInput] = useState('');
   const [shorteningLinks, setShorteningLinks] = useState(false);
@@ -265,8 +314,16 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
   const [installPromptEvent, setInstallPromptEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [isAppInstalled, setIsAppInstalled] = useState(false);
   const [showInstallGuide, setShowInstallGuide] = useState(false);
-  const [usingCachedSnapshot, setUsingCachedSnapshot] = useState(false);
-  const cacheHydratedRef = useRef(false);
+  const [usingCachedSnapshot, setUsingCachedSnapshot] = useState<boolean>(
+    () => Boolean(initialCache?.users && initialCache.users.length > 0)
+  );
+  const [recoveringMembers, setRecoveringMembers] = useState(false);
+  const highestSeenUsersCountRef = useRef<number>(
+    Array.isArray(initialCache?.users) ? initialCache.users.length : 0
+  );
+  const lastServerCountsRef = useRef<{ users: number; deposits: number; withdrawals: number } | null>(null);
+  const handleVaultRestoreRef = useRef<((silent?: boolean) => Promise<void>) | null>(null);
+  const cacheHydratedRef = useRef<boolean>(Boolean(initialCache));
 
   useEffect(() => {
     const checkInstalled = () => {
@@ -310,41 +367,27 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
     setShowInstallGuide(true);
   };
 
-  // Immediately hydrate last saved dashboard snapshot so member data never flashes empty on reload/offline
+  // Hydrate cached dashboard snapshot right after unlock (when token is entered on login screen)
   useEffect(() => {
     if (!adminToken || cacheHydratedRef.current) return;
     cacheHydratedRef.current = true;
-    try {
-      const raw = window.localStorage.getItem(ADMIN_CACHED_VIEW_KEY);
-      if (!raw) return;
-      const cached = JSON.parse(raw) as {
-        users?: UserProfile[];
-        deposits?: DepositRecord[];
-        withdrawals?: WithdrawalRequest[];
-        giftCodes?: GiftCodeRecord[];
-        authLogs?: AuthLogEntry[];
-        recentGameBets?: AdminLiveBetEntry[];
-        recentReferrals?: AdminReferralActivityEntry[];
-        liveSummary?: AdminLiveSummary | null;
-        paymentConfig?: PlatformPaymentConfig;
-        appBaseUrl?: string;
-        savedAtMs?: number;
-      };
-      if (Array.isArray(cached.users) && cached.users.length > 0) setUsers(cached.users);
-      if (Array.isArray(cached.deposits) && cached.deposits.length > 0) setDeposits(cached.deposits);
-      if (Array.isArray(cached.withdrawals) && cached.withdrawals.length > 0) setWithdrawals(cached.withdrawals);
-      if (Array.isArray(cached.giftCodes) && cached.giftCodes.length > 0) setGiftCodes(cached.giftCodes);
-      if (Array.isArray(cached.authLogs) && cached.authLogs.length > 0) setAuthLogs(cached.authLogs);
-      if (Array.isArray(cached.recentGameBets) && cached.recentGameBets.length > 0) setRecentGameBets(cached.recentGameBets);
-      if (Array.isArray(cached.recentReferrals) && cached.recentReferrals.length > 0) setRecentReferrals(cached.recentReferrals);
-      if (cached.liveSummary) setLiveSummary(cached.liveSummary);
-      if (cached.paymentConfig) setPaymentConfig(cached.paymentConfig);
-      if (typeof cached.appBaseUrl === 'string' && cached.appBaseUrl) setAppBaseUrl(cached.appBaseUrl);
-      if (cached.savedAtMs) setLastSyncedAtMs(cached.savedAtMs);
-      setUsingCachedSnapshot(true);
-    } catch {
-      // Ignore corrupt cache
+    const cached = readCachedAdminView();
+    if (!cached) return;
+    if (Array.isArray(cached.users) && cached.users.length > 0) {
+      setUsers(cached.users);
+      highestSeenUsersCountRef.current = Math.max(highestSeenUsersCountRef.current, cached.users.length);
     }
+    if (Array.isArray(cached.deposits) && cached.deposits.length > 0) setDeposits(cached.deposits);
+    if (Array.isArray(cached.withdrawals) && cached.withdrawals.length > 0) setWithdrawals(cached.withdrawals);
+    if (Array.isArray(cached.giftCodes) && cached.giftCodes.length > 0) setGiftCodes(cached.giftCodes);
+    if (Array.isArray(cached.authLogs) && cached.authLogs.length > 0) setAuthLogs(cached.authLogs);
+    if (Array.isArray(cached.recentGameBets) && cached.recentGameBets.length > 0) setRecentGameBets(cached.recentGameBets);
+    if (Array.isArray(cached.recentReferrals) && cached.recentReferrals.length > 0) setRecentReferrals(cached.recentReferrals);
+    if (cached.liveSummary) setLiveSummary(cached.liveSummary);
+    if (cached.paymentConfig) setPaymentConfig(cached.paymentConfig);
+    if (typeof cached.appBaseUrl === 'string' && cached.appBaseUrl) setAppBaseUrl(cached.appBaseUrl);
+    if (cached.savedAtMs) setLastSyncedAtMs(cached.savedAtMs);
+    setUsingCachedSnapshot(true);
   }, [adminToken]);
 
   useEffect(() => {
@@ -401,9 +444,10 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
   }, [refreshAdminAuthStatus]);
 
   const loadAdminData = useCallback(
-    async (opts?: { silent?: boolean }) => {
+    async (opts?: { silent?: boolean; allowShrink?: boolean }) => {
       if (!adminToken) return;
       const silent = Boolean(opts?.silent);
+      const allowShrink = Boolean(opts?.allowShrink);
       if (silent && Date.now() < rateLimitUntilRef.current) {
         return;
       }
@@ -542,46 +586,80 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
           seenUserUidsRef.current = new Set(nextUsers.map((u) => u.uid));
         }
 
-        setUsers(nextUsers);
-        setDeposits(nextDeposits);
-        setWithdrawals(nextWithdrawals);
-        setGiftCodes(data.giftCodes || []);
-        setAuthLogs(data.authLogs || []);
-        setRecentGameBets(data.recentGameBets || []);
-        setRecentReferrals(data.recentReferrals || []);
-        if (data.liveSummary) setLiveSummary(data.liveSummary);
-        if (data.archive365) setArchive365(data.archive365);
-        if (data.paymentConfig) setPaymentConfig(data.paymentConfig);
-        if (typeof data.appBaseUrl === 'string') setAppBaseUrl(data.appBaseUrl);
-        if (nextUsers.length > 0 || nextDeposits.length > 0) {
-          try {
-            window.localStorage.removeItem('maharaj_wiped_fresh');
-          } catch {
-            // Ignore storage error
-          }
-        }
-        const syncedMs = Date.now();
-        setLastSyncedAtMs(syncedMs);
-        setUsingCachedSnapshot(false);
+        lastServerCountsRef.current = {
+          users: nextUsers.length,
+          deposits: nextDeposits.length,
+          withdrawals: nextWithdrawals.length,
+        };
+
+        let wipedFresh = false;
         try {
-          window.localStorage.setItem(
-            ADMIN_CACHED_VIEW_KEY,
-            JSON.stringify({
-              users: nextUsers,
-              deposits: nextDeposits.slice(0, 400),
-              withdrawals: nextWithdrawals.slice(0, 400),
-              giftCodes: (data.giftCodes || []).slice(0, 200),
-              authLogs: (data.authLogs || []).slice(0, 200),
-              recentGameBets: (data.recentGameBets || []).slice(0, 200),
-              recentReferrals: (data.recentReferrals || []).slice(0, 150),
-              liveSummary: data.liveSummary || null,
-              paymentConfig: data.paymentConfig || undefined,
-              appBaseUrl: typeof data.appBaseUrl === 'string' ? data.appBaseUrl : undefined,
-              savedAtMs: syncedMs,
-            })
-          );
+          wipedFresh = window.localStorage.getItem('maharaj_wiped_fresh') === '1';
         } catch {
-          // Ignore quota errors
+          wipedFresh = false;
+        }
+
+        // CRITICAL ANTI-FLASH / ANTI-CACHE-WIPE GUARD:
+        // If the server restarted on temporary disk and returned fewer members (e.g. 1)
+        // than our cached/known snapshot (e.g. 78), DO NOT overwrite the displayed list or cache!
+        const serverShrunkAfterRestart =
+          !allowShrink &&
+          !wipedFresh &&
+          highestSeenUsersCountRef.current > 1 &&
+          nextUsers.length < highestSeenUsersCountRef.current;
+
+        if (serverShrunkAfterRestart) {
+          setRecoveringMembers(true);
+          setUsingCachedSnapshot(true);
+          if (data.paymentConfig) setPaymentConfig(data.paymentConfig);
+          if (typeof data.appBaseUrl === 'string') setAppBaseUrl(data.appBaseUrl);
+          if (handleVaultRestoreRef.current && !vaultBusyRef.current) {
+            void handleVaultRestoreRef.current(true);
+          }
+        } else {
+          highestSeenUsersCountRef.current = nextUsers.length;
+          setUsers(nextUsers);
+          setDeposits(nextDeposits);
+          setWithdrawals(nextWithdrawals);
+          setGiftCodes(data.giftCodes || []);
+          setAuthLogs(data.authLogs || []);
+          setRecentGameBets(data.recentGameBets || []);
+          setRecentReferrals(data.recentReferrals || []);
+          if (data.liveSummary) setLiveSummary(data.liveSummary);
+          if (data.archive365) setArchive365(data.archive365);
+          if (data.paymentConfig) setPaymentConfig(data.paymentConfig);
+          if (typeof data.appBaseUrl === 'string') setAppBaseUrl(data.appBaseUrl);
+          if (nextUsers.length > 1 || nextDeposits.length > 0) {
+            try {
+              window.localStorage.removeItem('maharaj_wiped_fresh');
+            } catch {
+              // Ignore storage error
+            }
+          }
+          const syncedMs = Date.now();
+          setLastSyncedAtMs(syncedMs);
+          setUsingCachedSnapshot(false);
+          setRecoveringMembers(false);
+          try {
+            window.localStorage.setItem(
+              ADMIN_CACHED_VIEW_KEY,
+              JSON.stringify({
+                users: nextUsers,
+                deposits: nextDeposits.slice(0, 400),
+                withdrawals: nextWithdrawals.slice(0, 400),
+                giftCodes: (data.giftCodes || []).slice(0, 200),
+                authLogs: (data.authLogs || []).slice(0, 200),
+                recentGameBets: (data.recentGameBets || []).slice(0, 200),
+                recentReferrals: (data.recentReferrals || []).slice(0, 150),
+                liveSummary: data.liveSummary || null,
+                paymentConfig: data.paymentConfig || undefined,
+                appBaseUrl: typeof data.appBaseUrl === 'string' ? data.appBaseUrl : undefined,
+                savedAtMs: syncedMs,
+              })
+            );
+          } catch {
+            // Ignore quota errors
+          }
         }
         if (!silent) {
           await onReloadPublicData();
@@ -1026,15 +1104,20 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
 
       try {
         window.localStorage.setItem('maharaj_wiped_fresh', '1');
+        window.localStorage.removeItem(ADMIN_CACHED_VIEW_KEY);
       } catch {
         // Ignore storage error
       }
+      clearCloudBackupHashCache('maharaj_games_v2');
       await clearLocalVault();
       setVaultMeta(null);
+      highestSeenUsersCountRef.current = 0;
+      lastServerCountsRef.current = { users: 0, deposits: 0, withdrawals: 0 };
+      setRecoveringMembers(false);
       lastVaultSyncedSigRef.current = '0:0:0:0:0:';
       lastSyncedSignatureRef.current = '0:0:0:0:0:';
       setConfirmFreshReset(false);
-      await loadAdminData();
+      await loadAdminData({ allowShrink: true });
       setBannerNotice({
         type: 'success',
         text: `${d.message || 'Maharaj Games started fresh with 0 old players.'}${cloudNote}`,
@@ -1079,32 +1162,24 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
           wipedFresh = false;
         }
 
-        // Always inspect and merge any missing accounts/records from Firestore BEFORE auto-sync starts
-        // so partial container data never hides or overwrites valid members in Firestore.
+        // FAST METADATA-FIRST CHECK (1 single Firestore read):
+        // Only download the full multi-page Firestore records when the SERVER is actually missing data!
         if (meta.exists && meta.note !== 'Fresh Start' && !wipedFresh) {
-          const { snapshot } = await fetchSnapshotFromFirestore('maharaj_games_v2');
-          if (cancelled) return;
-          const current = liveCountsSnapshotRef.current;
-          const cloudUsers = snapshot.users || {};
-          const cloudDepCount = Object.values(snapshot.deposits || {}).reduce(
-            (acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0),
-            0
-          );
-          const cloudWdCount = (snapshot.withdrawals || []).length;
-          const serverUids = new Set(current.users.map((u) => u.uid));
-          const hasMissingUsers = Object.keys(cloudUsers).some((uid) => !serverUids.has(uid));
+          const serverCounts = lastServerCountsRef.current || {
+            users: liveCountsSnapshotRef.current.users.length,
+            deposits: liveCountsSnapshotRef.current.depositsCount,
+            withdrawals: liveCountsSnapshotRef.current.withdrawalsCount,
+          };
           const cloudHasMoreData =
-            meta.userCount > current.users.length ||
-            meta.depositCount > current.depositsCount ||
-            meta.withdrawalCount > current.withdrawalsCount ||
-            cloudDepCount > current.depositsCount ||
-            cloudWdCount > current.withdrawalsCount;
+            meta.userCount > serverCounts.users ||
+            meta.depositCount > serverCounts.deposits ||
+            meta.withdrawalCount > serverCounts.withdrawals ||
+            (serverCounts.users <= 1 && meta.userCount > 1);
 
-          if (
-            hasMissingUsers ||
-            cloudHasMoreData ||
-            (current.users.length === 0 && Object.keys(cloudUsers).length > 0)
-          ) {
+          if (cloudHasMoreData) {
+            setRecoveringMembers(true);
+            const { snapshot } = await fetchSnapshotFromFirestore('maharaj_games_v2');
+            if (cancelled) return;
             const resp = await fetch('/api/admin/backup-restore', {
               method: 'POST',
               headers: {
@@ -1248,11 +1323,14 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
         }
         if (resData.storageStatus) setStorageStatus(resData.storageStatus);
         setVaultError(null);
+        setRecoveringMembers(false);
         await loadAdminData({ silent: true });
-        setBannerNotice({
-          type: 'success',
-          text: `Auto-restored from No-Google Vault: ${resData.restoredUsers || 0} members, ${resData.restoredDeposits || 0} deposits, ${resData.restoredWithdrawals || 0} withdrawals.`,
-        });
+        if (!silent) {
+          setBannerNotice({
+            type: 'success',
+            text: `Auto-restored from No-Google Vault: ${resData.restoredUsers || 0} members, ${resData.restoredDeposits || 0} deposits, ${resData.restoredWithdrawals || 0} withdrawals.`,
+          });
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to restore browser vault.';
         setVaultError(msg);
@@ -1264,6 +1342,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
     },
     [adminToken, loadAdminData]
   );
+  handleVaultRestoreRef.current = handleVaultRestore;
 
   const handlePostgresSyncNow = useCallback(async () => {
     if (!adminToken) return;
@@ -1324,8 +1403,9 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
     }
   }, [adminToken, loadAdminData]);
 
+  // Run IndexedDB Vault recovery IMMEDIATELY when dashboard unlocks (in parallel with loadAdminData, no waterfall!)
   useEffect(() => {
-    if (!adminToken || !initialServerLoaded || vaultRecoveredOnceRef.current) return;
+    if (!adminToken || vaultRecoveredOnceRef.current) return;
     vaultRecoveredOnceRef.current = true;
 
     let cancelled = false;
@@ -1342,14 +1422,19 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
           wipedFresh = false;
         }
 
-        const current = liveCountsSnapshotRef.current;
-        if (
+        const serverCounts = lastServerCountsRef.current;
+        const shouldRestoreImmediately =
           meta.exists &&
+          meta.userCount > 0 &&
           !wipedFresh &&
-          (meta.userCount > current.users.length ||
-            meta.depositCount > current.depositsCount ||
-            meta.withdrawalCount > current.withdrawalsCount)
-        ) {
+          (!serverCounts ||
+            meta.userCount > serverCounts.users ||
+            meta.depositCount > serverCounts.deposits ||
+            meta.withdrawalCount > serverCounts.withdrawals);
+
+        if (shouldRestoreImmediately) {
+          highestSeenUsersCountRef.current = Math.max(highestSeenUsersCountRef.current, meta.userCount);
+          setRecoveringMembers(true);
           await handleVaultRestore(true);
         }
       } finally {
@@ -1362,7 +1447,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [adminToken, handleVaultRestore, initialServerLoaded]);
+  }, [adminToken, handleVaultRestore]);
 
   useEffect(() => {
     if (!adminToken || !initialServerLoaded || !vaultRecoveryDone) return;
@@ -2354,6 +2439,36 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
         </div>
       </div>
 
+      {recoveringMembers && (
+        <div className="rounded-2xl bg-indigo-50 border border-indigo-200 px-4 py-2.5 flex items-center gap-2.5 text-xs text-indigo-900 font-semibold">
+          <RefreshCw className="w-4 h-4 text-indigo-600 animate-spin shrink-0" />
+          <span>
+            Restoring saved members ({highestSeenUsersCountRef.current}) back to the server automatically…
+          </span>
+        </div>
+      )}
+
+      {storageStatus && !storageStatus.postgresConnected && (
+        <div className="rounded-2xl bg-rose-50 border border-rose-200 px-4 py-3 flex flex-wrap items-start justify-between gap-2 text-xs text-rose-900">
+          <div className="flex items-start gap-2 min-w-0">
+            <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <span className="leading-relaxed">
+              <strong>Temporary server storage active:</strong> Without a connected PostgreSQL{' '}
+              <span className="font-mono font-semibold">DATABASE_URL</span>, restarts reset server logins until you
+              open the dashboard. Add a free Neon/Supabase/Render Postgres URL in environment settings so all members
+              stay registered 24/7 even when you are offline.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigateAdminTab('receivers')}
+            className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer shrink-0"
+          >
+            Storage Settings
+          </button>
+        </div>
+      )}
+
       {/* INSTANT APPROVAL ALERT MESSAGES */}
       {(pendingWithdrawals.length > 0 || pendingDeposits.length > 0 || liveAlertQueue.length > 0) && (
         <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 space-y-2.5">
@@ -3198,7 +3313,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                                     type: 'success',
                                     text: `Deleted ${u.fullName} (UID ${u.uidNumber}) permanently.`,
                                   });
-                                  await loadAdminData();
+                                  await loadAdminData({ allowShrink: true });
                                   if (isGoogleOwnerReady) {
                                     await deleteUserRecordFromCloudBackup(u.uid);
                                     void syncToFirestoreRef.current(true, {
@@ -3784,7 +3899,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                                   type: 'success',
                                   text: `Deleted ${u.fullName} (UID ${u.uidNumber}) permanently.`,
                                 });
-                                await loadAdminData();
+                                await loadAdminData({ allowShrink: true });
                                 if (isGoogleOwnerReady) {
                                   await deleteUserRecordFromCloudBackup(u.uid);
                                   void syncToFirestoreRef.current(true, {

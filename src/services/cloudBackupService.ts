@@ -56,6 +56,24 @@ function sanitizeId(raw: string): string {
   return cleaned || `id_${Date.now()}`;
 }
 
+const lastUploadedHashesByBackup = new Map<string, Map<string, string>>();
+
+export function clearCloudBackupHashCache(backupId = 'maharaj_games_v2'): void {
+  lastUploadedHashesByBackup.delete(sanitizeId(backupId));
+}
+
+function fastRecordHash(kind: string, payload: Record<string, unknown>): string {
+  const str = `${kind}:${JSON.stringify(payload)}`;
+  let h1 = 5381;
+  let h2 = 52711;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    h1 = ((h1 << 5) + h1) ^ c;
+    h2 = ((h2 << 5) + h2) ^ c;
+  }
+  return `${str.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+}
+
 function stripUndefinedDeep<T>(value: T): T {
   if (Array.isArray(value)) {
     return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
@@ -116,7 +134,7 @@ export async function syncSnapshotToFirestore(
   snapshot: StoreSnapshotPayload,
   note = 'Auto Cloud Backup',
   backupId = 'maharaj_games_v2',
-  options?: { pruneOrphans?: boolean; allowShrink?: boolean }
+  options?: { pruneOrphans?: boolean; allowShrink?: boolean; forceFullSync?: boolean }
 ): Promise<CloudBackupSummary> {
   const uid = auth.currentUser?.uid;
   if (!uid) {
@@ -315,26 +333,46 @@ export async function syncSnapshotToFirestore(
     updatedAt: serverTimestamp(),
   };
 
+  const prevHashes =
+    !options?.forceFullSync && !options?.pruneOrphans
+      ? lastUploadedHashesByBackup.get(safeBackupId)
+      : undefined;
+  const nextHashes = new Map<string, string>();
+  const changedRecords: typeof records = [];
+  for (const rec of records) {
+    const h = fastRecordHash(rec.kind, rec.payload);
+    nextHashes.set(rec.recordId, h);
+    if (!prevHashes || prevHashes.get(rec.recordId) !== h) {
+      changedRecords.push(rec);
+    }
+  }
+
   const CHUNK_SIZE = 320;
   try {
-    for (let i = 0; i < Math.max(1, records.length); i += CHUNK_SIZE) {
-      const batch = writeBatch(db);
-      if (i === 0) {
-        batch.set(doc(db, 'adminBackups', safeBackupId), metaDocData);
+    if (changedRecords.length === 0) {
+      // Only refresh metadata timestamp when no individual record payload changed
+      await setDoc(doc(db, 'adminBackups', safeBackupId), metaDocData);
+    } else {
+      for (let i = 0; i < changedRecords.length; i += CHUNK_SIZE) {
+        const batch = writeBatch(db);
+        if (i === 0) {
+          batch.set(doc(db, 'adminBackups', safeBackupId), metaDocData);
+        }
+        const slice = changedRecords.slice(i, i + CHUNK_SIZE);
+        for (const rec of slice) {
+          batch.set(doc(db, 'adminBackups', safeBackupId, 'records', rec.recordId), {
+            recordId: rec.recordId,
+            backupId: safeBackupId,
+            ownerUid: uid,
+            kind: rec.kind,
+            payload: rec.payload,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
       }
-      const slice = records.slice(i, i + CHUNK_SIZE);
-      for (const rec of slice) {
-        batch.set(doc(db, 'adminBackups', safeBackupId, 'records', rec.recordId), {
-          recordId: rec.recordId,
-          backupId: safeBackupId,
-          ownerUid: uid,
-          kind: rec.kind,
-          payload: rec.payload,
-          updatedAt: serverTimestamp(),
-        });
-      }
-      await batch.commit();
     }
+    lastUploadedHashesByBackup.set(safeBackupId, nextHashes);
 
     // Only prune stale orphaned records when explicitly requested (e.g., manual delete or fresh reset).
     // Never delete existing cloud user/deposit records during automatic background syncs!
