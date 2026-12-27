@@ -7527,7 +7527,11 @@ async function startServer() {
           pendingResetOtp,
         };
       })
-      .sort((a, b) => (b.lastLoginAtMs || 0) - (a.lastLoginAtMs || 0));
+      .sort(
+        (a, b) =>
+          Math.max(b.lastLoginAtMs || 0, b.createdAtMs || 0) -
+          Math.max(a.lastLoginAtMs || 0, a.createdAtMs || 0)
+      );
 
     const enrichedWithdrawals = store.withdrawals.map((wd) => {
       const u = store.users[wd.userId];

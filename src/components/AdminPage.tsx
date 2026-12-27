@@ -621,10 +621,79 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
           nextUsers.length < knownHigherCount;
 
         if (serverShrunkAfterRestart) {
-          highestSeenUsersCountRef.current = Math.max(highestSeenUsersCountRef.current, knownHigherCount);
-          setUsingCachedSnapshot(true);
+          // MERGE live server data WITH cached data so NEW members, deposits, withdrawals,
+          // logins, and bets ALWAYS show up immediately at the top — NEVER discard live records!
+          const mergeById = <T extends { id: string }>(live: T[], cached: T[], limit: number): T[] => {
+            const map = new Map<string, T>();
+            for (const item of cached) {
+              if (item?.id) map.set(item.id, item);
+            }
+            for (const item of live) {
+              if (item?.id) map.set(item.id, item);
+            }
+            return Array.from(map.values()).slice(0, limit);
+          };
+
+          setUsers((prev) => {
+            const byUid = new Map<string, UserProfile>();
+            for (const u of prev) {
+              if (u?.uid) byUid.set(u.uid, u);
+            }
+            for (const u of nextUsers) {
+              if (u?.uid) byUid.set(u.uid, u);
+            }
+            const merged = Array.from(byUid.values()).sort(
+              (a, b) =>
+                Math.max(b.lastLoginAtMs || 0, b.createdAtMs || 0) -
+                Math.max(a.lastLoginAtMs || 0, a.createdAtMs || 0)
+            );
+            highestSeenUsersCountRef.current = Math.max(highestSeenUsersCountRef.current, merged.length);
+            try {
+              const prevCacheRaw = window.localStorage.getItem(ADMIN_CACHED_VIEW_KEY);
+              const prevCache = prevCacheRaw ? (JSON.parse(prevCacheRaw) as CachedAdminView) : {};
+              window.localStorage.setItem(
+                ADMIN_CACHED_VIEW_KEY,
+                JSON.stringify({
+                  ...prevCache,
+                  users: merged,
+                  deposits: mergeById(nextDeposits, prevCache.deposits || [], 400),
+                  withdrawals: mergeById(nextWithdrawals, prevCache.withdrawals || [], 400),
+                  authLogs: mergeById(data.authLogs || [], prevCache.authLogs || [], 200),
+                  recentGameBets: mergeById(data.recentGameBets || [], prevCache.recentGameBets || [], 200),
+                  savedAtMs: Date.now(),
+                })
+              );
+            } catch {
+              // Ignore quota errors
+            }
+            return merged;
+          });
+
+          setDeposits((prev) => mergeById(nextDeposits, prev, 1000));
+          setWithdrawals((prev) => mergeById(nextWithdrawals, prev, 1000));
+          if (Array.isArray(data.giftCodes) && data.giftCodes.length > 0) setGiftCodes(data.giftCodes);
+          if (Array.isArray(data.authLogs) && data.authLogs.length > 0) {
+            setAuthLogs((prev) => mergeById(data.authLogs || [], prev, 1000));
+          }
+          if (Array.isArray(data.recentGameBets) && data.recentGameBets.length > 0) {
+            setRecentGameBets((prev) => mergeById(data.recentGameBets || [], prev, 1000));
+          }
+          if (Array.isArray(data.recentReferrals) && data.recentReferrals.length > 0) {
+            setRecentReferrals((prev) => {
+              const map = new Map<string, AdminReferralActivityEntry>();
+              for (const r of prev) map.set(`${r.referrerUid}:${r.referredUid}`, r);
+              for (const r of data.recentReferrals || []) map.set(`${r.referrerUid}:${r.referredUid}`, r);
+              return Array.from(map.values()).slice(0, 500);
+            });
+          }
+          if (data.liveSummary) setLiveSummary(data.liveSummary);
+          if (data.archive365) setArchive365(data.archive365);
           if (data.paymentConfig) setPaymentConfig(data.paymentConfig);
           if (typeof data.appBaseUrl === 'string') setAppBaseUrl(data.appBaseUrl);
+
+          highestSeenUsersCountRef.current = Math.max(highestSeenUsersCountRef.current, knownHigherCount);
+          setUsingCachedSnapshot(true);
+          setLastSyncedAtMs(Date.now());
           if (Date.now() >= vaultRestoreCooldownUntilRef.current && !vaultBusyRef.current) {
             if (
               data.storageStatus?.postgresConnected &&
@@ -1720,10 +1789,10 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
     if (!q) return users;
     return users.filter(
       (u) =>
-        u.fullName.toLowerCase().includes(q) ||
-        u.uidNumber.toLowerCase().includes(q) ||
-        u.mobile.toLowerCase().includes(q) ||
-        u.referralCode.toLowerCase().includes(q)
+        (u.fullName || '').toLowerCase().includes(q) ||
+        (u.uidNumber || '').toLowerCase().includes(q) ||
+        (u.mobile || '').toLowerCase().includes(q) ||
+        (u.referralCode || '').toLowerCase().includes(q)
     );
   }, [users, userSearch]);
 
