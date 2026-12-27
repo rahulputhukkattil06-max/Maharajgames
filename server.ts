@@ -2230,7 +2230,7 @@ async function startServer() {
   app.set('trust proxy', true);
   app.use(
     express.json({
-      limit: '5mb',
+      limit: '50mb',
       verify: (req, _res, buf) => {
         (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
       },

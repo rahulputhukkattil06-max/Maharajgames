@@ -26,6 +26,7 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Target,
@@ -326,6 +327,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
   const cacheHydratedRef = useRef<boolean>(Boolean(initialCache));
   const vaultMetaRef = useRef<LocalVaultSummary | null>(null);
   const cloudBackupMetaRef = useRef<CloudBackupSummary | null>(null);
+  const vaultRestoreCooldownUntilRef = useRef<number>(0);
   vaultMetaRef.current = vaultMeta;
   cloudBackupMetaRef.current = cloudBackupMeta;
 
@@ -620,27 +622,40 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
 
         if (serverShrunkAfterRestart) {
           highestSeenUsersCountRef.current = Math.max(highestSeenUsersCountRef.current, knownHigherCount);
-          setRecoveringMembers(true);
           setUsingCachedSnapshot(true);
           if (data.paymentConfig) setPaymentConfig(data.paymentConfig);
           if (typeof data.appBaseUrl === 'string') setAppBaseUrl(data.appBaseUrl);
-          if (
-            data.storageStatus?.postgresConnected &&
-            data.storageStatus.postgresUserCount > nextUsers.length &&
-            !vaultBusyRef.current
-          ) {
-            void fetch('/api/admin/postgres-restore', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${adminToken}`,
-              },
-              body: JSON.stringify({}),
-            }).then((r) => {
-              if (r.ok) void loadAdminData({ silent: true, force: true });
-            });
-          } else if (handleVaultRestoreRef.current && !vaultBusyRef.current) {
-            void handleVaultRestoreRef.current(true);
+          if (Date.now() >= vaultRestoreCooldownUntilRef.current && !vaultBusyRef.current) {
+            if (
+              data.storageStatus?.postgresConnected &&
+              data.storageStatus.postgresUserCount > nextUsers.length
+            ) {
+              setRecoveringMembers(true);
+              void fetch('/api/admin/postgres-restore', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${adminToken}`,
+                },
+                body: JSON.stringify({}),
+              })
+                .then((r) => {
+                  if (r.ok) {
+                    setRecoveringMembers(false);
+                    void loadAdminData({ silent: true, force: true });
+                  } else {
+                    vaultRestoreCooldownUntilRef.current = Date.now() + 60000;
+                    setRecoveringMembers(false);
+                  }
+                })
+                .catch(() => {
+                  vaultRestoreCooldownUntilRef.current = Date.now() + 60000;
+                  setRecoveringMembers(false);
+                });
+            } else if (handleVaultRestoreRef.current) {
+              setRecoveringMembers(true);
+              void handleVaultRestoreRef.current(true);
+            }
           }
         } else {
           highestSeenUsersCountRef.current = nextUsers.length;
@@ -1049,24 +1064,129 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
         },
         body: JSON.stringify({ snapshot, mode: 'merge' }),
       });
-      const resData = (await resp.json()) as {
+      const rawText = await resp.text();
+      let resData: {
         ok?: boolean;
         restoredUsers?: number;
         restoredDeposits?: number;
         restoredWithdrawals?: number;
+        storageStatus?: typeof storageStatus;
         error?: string;
-      };
+      } = {};
+      try {
+        resData = rawText ? (JSON.parse(rawText) as typeof resData) : {};
+      } catch {
+        resData = {};
+      }
       if (!resp.ok || !resData.ok) {
-        setBannerNotice({ type: 'error', text: resData.error || 'Invalid backup JSON file.' });
+        setBannerNotice({
+          type: 'error',
+          text: resData.error || (resp.status === 413 ? 'Backup file exceeded server upload limit.' : 'Invalid backup JSON file.'),
+        });
         return;
       }
-      await loadAdminData();
+      if (resData.storageStatus) setStorageStatus(resData.storageStatus);
+      if (typeof resData.restoredUsers === 'number' && resData.restoredUsers > 0) {
+        highestSeenUsersCountRef.current = Math.max(
+          highestSeenUsersCountRef.current,
+          resData.restoredUsers
+        );
+      }
+      vaultRestoreCooldownUntilRef.current = 0;
+      setVaultError(null);
+      setRecoveringMembers(false);
+      await loadAdminData({ silent: true, force: true });
       setBannerNotice({
         type: 'success',
         text: `JSON Backup restored (${resData.restoredUsers || 0} members, ${resData.restoredDeposits || 0} deposits, ${resData.restoredWithdrawals || 0} withdrawals).`,
       });
     } catch {
       setBannerNotice({ type: 'error', text: 'Could not read backup JSON file.' });
+    }
+  };
+
+  const [backupAllBusy, setBackupAllBusy] = useState(false);
+  const handleBackupEverythingNow = async () => {
+    if (!adminToken || backupAllBusy) return;
+    setBackupAllBusy(true);
+    const savedLayers: string[] = [];
+    const failedLayers: string[] = [];
+    try {
+      const jobs: Array<Promise<void>> = [];
+
+      // 1. Device Browser Vault (always available)
+      jobs.push(
+        (async () => {
+          try {
+            const snapshot = await fetchServerBackupSnapshot();
+            if (!snapshot) throw new Error('Snapshot export failed');
+            const summary = await saveSnapshotToLocalVault(snapshot, 'Full Multi-Layer Backup', {
+              allowShrink: false,
+            });
+            setVaultMeta(summary);
+            setVaultError(null);
+            lastVaultSyncedSigRef.current = statsSigRef.current;
+            savedLayers.push(`Device Vault (${summary.userCount})`);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Vault error';
+            failedLayers.push(msg.startsWith('VAULT_SHRINK_BLOCKED:') ? 'Device Vault (has more data — restore first)' : 'Device Vault');
+          }
+        })()
+      );
+
+      // 2. Permanent Server Database (Cloud SQL / PostgreSQL)
+      if (storageStatus?.postgresConnected) {
+        jobs.push(
+          (async () => {
+            try {
+              const r = await fetch('/api/admin/postgres-sync', {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${adminToken}` },
+              });
+              const d = (await r.json().catch(() => ({}))) as { ok?: boolean; storageStatus?: typeof storageStatus; error?: string };
+              if (!r.ok || !d.ok) throw new Error(d.error || 'DB sync failed');
+              if (d.storageStatus) setStorageStatus(d.storageStatus);
+              savedLayers.push('Server Database');
+            } catch {
+              failedLayers.push('Server Database');
+            }
+          })()
+        );
+      }
+
+      // 3. Google Cloud Backup (Firestore)
+      if (isGoogleOwnerReady) {
+        jobs.push(
+          (async () => {
+            try {
+              await handleSyncToFirestore(true, { pruneOrphans: false });
+              savedLayers.push('Google Cloud (Firestore)');
+            } catch {
+              failedLayers.push('Google Cloud');
+            }
+          })()
+        );
+      }
+
+      await Promise.all(jobs);
+      if (savedLayers.length > 0 && failedLayers.length === 0) {
+        setBannerNotice({
+          type: 'success',
+          text: `All data safely backed up to: ${savedLayers.join(' + ')}.`,
+        });
+      } else if (savedLayers.length > 0) {
+        setBannerNotice({
+          type: 'success',
+          text: `Saved to: ${savedLayers.join(' + ')}. Needs attention: ${failedLayers.join(', ')}.`,
+        });
+      } else {
+        setBannerNotice({
+          type: 'error',
+          text: `Could not complete backup (${failedLayers.join(', ')}). Try downloading a JSON Backup file directly.`,
+        });
+      }
+    } finally {
+      setBackupAllBusy(false);
     }
   };
 
@@ -1332,13 +1452,20 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
       if (!adminToken || vaultBusyRef.current) return;
       vaultBusyRef.current = true;
       setVaultBusy(true);
+      setRecoveringMembers(true);
       try {
         const { summary, snapshot } = await loadSnapshotFromLocalVault();
         setVaultMeta(summary);
         if (!summary.exists || !snapshot || !snapshot.users || Object.keys(snapshot.users).length === 0) {
-          if (!silent) {
-            setBannerNotice({ type: 'error', text: 'No saved browser vault backup found on this device yet.' });
+          vaultRestoreCooldownUntilRef.current = Date.now() + 60000;
+          if (restoreFromFirestoreRef.current && isGoogleOwnerReady) {
+            await restoreFromFirestoreRef.current('merge', silent);
+            return;
           }
+          const msg =
+            'No local vault backup found on this browser yet. Sign in with your Owner Google account to restore all saved members from Firestore so you can edit them.';
+          setVaultError(msg);
+          if (!silent) setBannerNotice({ type: 'error', text: msg });
           return;
         }
         const resp = await fetch('/api/admin/backup-restore', {
@@ -1349,18 +1476,29 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
           },
           body: JSON.stringify({ snapshot, mode: 'merge' }),
         });
-        const resData = (await resp.json()) as {
+        const rawText = await resp.text();
+        let resData: {
           ok?: boolean;
           restoredUsers?: number;
           restoredDeposits?: number;
           restoredWithdrawals?: number;
           storageStatus?: typeof storageStatus;
           error?: string;
-        };
+        } = {};
+        try {
+          resData = rawText ? (JSON.parse(rawText) as typeof resData) : {};
+        } catch {
+          resData = {};
+        }
         if (!resp.ok || !resData.ok) {
-          const msg = resData.error || 'Vault restore failed.';
+          vaultRestoreCooldownUntilRef.current = Date.now() + 60000;
+          const msg =
+            resData.error ||
+            (resp.status === 413
+              ? 'Backup file is too large for the current server limit. Update/redeploy your server and tap Retry.'
+              : `Vault restore failed (HTTP ${resp.status}). Tap Restore Now to retry.`);
           setVaultError(msg);
-          if (!silent) setBannerNotice({ type: 'error', text: msg });
+          setBannerNotice({ type: 'error', text: msg });
           return;
         }
         if (resData.storageStatus) setStorageStatus(resData.storageStatus);
@@ -1370,25 +1508,27 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
             resData.restoredUsers
           );
         }
+        vaultRestoreCooldownUntilRef.current = 0;
         setVaultError(null);
-        setRecoveringMembers(false);
         await loadAdminData({ silent: true, force: true });
         if (!silent) {
           setBannerNotice({
             type: 'success',
-            text: `Auto-restored from No-Google Vault: ${resData.restoredUsers || 0} members, ${resData.restoredDeposits || 0} deposits, ${resData.restoredWithdrawals || 0} withdrawals.`,
+            text: `Restored to server: ${resData.restoredUsers || 0} members, ${resData.restoredDeposits || 0} deposits, ${resData.restoredWithdrawals || 0} withdrawals.`,
           });
         }
       } catch (err) {
+        vaultRestoreCooldownUntilRef.current = Date.now() + 60000;
         const msg = err instanceof Error ? err.message : 'Unable to restore browser vault.';
         setVaultError(msg);
-        if (!silent) setBannerNotice({ type: 'error', text: msg });
+        setBannerNotice({ type: 'error', text: msg });
       } finally {
         vaultBusyRef.current = false;
         setVaultBusy(false);
+        setRecoveringMembers(false);
       }
     },
-    [adminToken, loadAdminData]
+    [adminToken, isGoogleOwnerReady, loadAdminData]
   );
   handleVaultRestoreRef.current = handleVaultRestore;
 
@@ -2496,6 +2636,27 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
         </div>
       )}
 
+      {!recoveringMembers && usingCachedSnapshot && (
+        <div className="rounded-2xl bg-amber-50 border border-amber-300 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+          <div className="min-w-0 flex-1">
+            <strong>Viewing cached members ({users.length}):</strong>{' '}
+            {vaultError ||
+              'Server is currently missing some cached records, so edits/balance changes need a quick restore first.'}
+          </div>
+          <button
+            type="button"
+            disabled={vaultBusy}
+            onClick={() => {
+              vaultRestoreCooldownUntilRef.current = 0;
+              void handleVaultRestore(false);
+            }}
+            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer shrink-0 disabled:opacity-50"
+          >
+            {vaultBusy ? 'Restoring…' : 'Restore to Server Now'}
+          </button>
+        </div>
+      )}
+
       {storageStatus && !storageStatus.postgresConnected && (
         <div className="rounded-2xl bg-rose-50 border border-rose-200 px-4 py-3 flex flex-wrap items-start justify-between gap-2 text-xs text-rose-900">
           <div className="flex items-start gap-2 min-w-0">
@@ -2509,10 +2670,15 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
           </div>
           <button
             type="button"
-            onClick={() => navigateAdminTab('receivers')}
+            onClick={() => {
+              setTab('overview');
+              window.setTimeout(() => {
+                document.getElementById('data-protection-hub')?.scrollIntoView({ behavior: 'smooth' });
+              }, 80);
+            }}
             className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer shrink-0"
           >
-            Storage Settings
+            Connect Backup
           </button>
         </div>
       )}
@@ -2590,10 +2756,11 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
       {/* OVERVIEW & LIVE LOGIN / LOGOUT / DEPOSIT DETECTOR */}
       {tab === 'overview' && (
         <div className="space-y-6">
-          {/* Zero-Google 365-Day Permanent Storage Shield (Server DB + Browser Vault + Optional Google Backup) */}
+          {/* 3-Layer Zero-Loss Data Protection Hub */}
           <div
-            className={`border rounded-2xl p-5 space-y-4 shadow-sm ${
-              storageStatus?.postgresConnected || vaultMeta?.exists || isGoogleOwnerReady
+            id="data-protection-hub"
+            className={`border rounded-2xl p-4 sm:p-5 space-y-4 shadow-sm ${
+              storageStatus?.postgresConnected || isGoogleOwnerReady || vaultMeta?.exists
                 ? 'bg-gradient-to-br from-emerald-50 via-white to-blue-50 border-emerald-200'
                 : 'bg-gradient-to-br from-amber-50 via-white to-orange-50 border-amber-300'
             }`}
@@ -2602,182 +2769,52 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
               <div className="flex items-start gap-3">
                 <div
                   className={`w-10 h-10 rounded-xl text-white flex items-center justify-center shrink-0 shadow ${
-                    storageStatus?.postgresConnected ? 'bg-emerald-600' : 'bg-blue-600'
+                    storageStatus?.postgresConnected || isGoogleOwnerReady ? 'bg-emerald-600' : 'bg-blue-600'
                   }`}
                 >
                   <Database className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-sm font-extrabold text-slate-900 flex flex-wrap items-center gap-2">
-                    <span>365-Day Data Shield (No Google Required)</span>
-                    {storageStatus?.postgresConnected ? (
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                        24/7 Server Database: ACTIVE ({storageStatus.postgresDailyCount} daily backups)
-                      </span>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800">
-                        No-Google Vault: {vaultMeta?.exists ? `ACTIVE (${vaultMeta.userCount} users · ${vaultMeta.dailySnapshotCount}d)` : 'Initializing...'}
-                      </span>
-                    )}
+                  <h2 className="text-sm font-extrabold text-slate-900">
+                    Connect &amp; Protect All Data (Zero Loss)
                   </h2>
-                  <p className="text-[11px] text-slate-700 mt-1 leading-relaxed max-w-2xl">
-                    Every member, phone number, bank/UPI/USDT detail, deposit, withdrawal, bet, referral, login/logout,
-                    and gift code is retained for <strong className="text-slate-900">365 full days</strong> and
-                    auto-saved to your <strong>No-Google Browser Vault</strong> (auto-restores automatically if Render
-                    restarts).{' '}
-                    {storageStatus?.postgresConnected ? (
-                      <span className="text-emerald-800 font-semibold">
-                        Permanent PostgreSQL server storage is also active 24/7 — even when your browser is closed.
-                      </span>
-                    ) : (
-                      <span>
-                        For 24/7 server-side storage across <strong>all devices</strong> (even if browser data is
-                        cleared), create a free database at <span className="font-mono font-semibold">neon.tech</span>{' '}
-                        and paste <span className="font-mono font-semibold">DATABASE_URL</span> in Render → Environment.
-                      </span>
-                    )}
+                  <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed max-w-2xl">
+                    Keep all {users.length} members, phones, bank/UPI/USDT details, deposits, withdrawals, bets, and
+                    support chats safe for 365 days across three independent backup layers.
                   </p>
-                  {vaultError && (
-                    <div className="mt-2 p-2 rounded-lg bg-amber-100 border border-amber-300 text-[11px] text-amber-900 font-semibold flex flex-wrap items-center justify-between gap-2">
-                      <span>{vaultError}</span>
-                      <button
-                        type="button"
-                        disabled={vaultBusy}
-                        onClick={() => void handleVaultRestore(false)}
-                        className="px-2.5 py-1 rounded bg-amber-700 text-white text-[10px] font-bold cursor-pointer"
-                      >
-                        Restore Vault Now
-                      </button>
-                    </div>
-                  )}
-                  <div className="flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
-                    <span className="px-2 py-0.5 rounded bg-white border border-emerald-200 text-slate-800">
-                      Vault Saved: <strong>{vaultMeta?.exists ? `${vaultMeta.userCount} users` : 'Pending'}</strong>
-                      {vaultMeta?.savedAtMs ? ` · ${new Date(vaultMeta.savedAtMs).toLocaleTimeString()}` : ''}
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-white border border-blue-200 text-slate-800">
-                      Members/Phones: <strong>{users.length}</strong>
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-white border border-blue-200 text-slate-800">
-                      Bank/UPI Bound:{' '}
-                      <strong>{users.reduce((a, u) => a + (u.beneficiaries?.length || 0), 0)}</strong>
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-white border border-blue-200 text-slate-800">
-                      Logins: <strong>{authLogs.length}</strong>
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-white border border-blue-200 text-slate-800">
-                      Deposits: <strong>{deposits.length}</strong>
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-white border border-blue-200 text-slate-800">
-                      Withdrawals: <strong>{withdrawals.length}</strong>
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-white border border-blue-200 text-slate-800">
-                      Bets: <strong>{recentGameBets.length}</strong>
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-white border border-blue-200 text-slate-800">
-                      Referrals: <strong>{recentReferrals.length}</strong>
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-white border border-blue-200 text-slate-800">
-                      Gift Codes: <strong>{giftCodes.length}</strong>
-                    </span>
-                  </div>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={vaultBusy}
-                  onClick={() => void handleVaultSave(false, false)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs disabled:opacity-50 cursor-pointer shadow-sm"
-                >
-                  <Database className="w-3.5 h-3.5" />
-                  {vaultBusy ? 'Saving...' : 'Save Vault'}
-                </button>
-                <button
-                  type="button"
-                  disabled={vaultBusy}
-                  onClick={() => void handleVaultRestore(false)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs disabled:opacity-50 cursor-pointer shadow-sm"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Restore Vault
-                </button>
-                {storageStatus?.postgresConnected && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={vaultBusy}
-                      onClick={() => void handlePostgresSyncNow()}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-600 text-white font-bold text-xs disabled:opacity-50 cursor-pointer shadow-sm"
-                    >
-                      <Database className="w-3.5 h-3.5" />
-                      Save DB
-                    </button>
-                    <button
-                      type="button"
-                      disabled={vaultBusy}
-                      onClick={() => void handlePostgresRestoreNow()}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-teal-300 text-teal-800 hover:bg-teal-50 font-bold text-xs disabled:opacity-50 cursor-pointer"
-                    >
-                      Restore DB
-                    </button>
-                  </>
-                )}
-                {!isGoogleOwnerReady ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleGoogleConnect()}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-xs cursor-pointer"
-                  >
-                    <Cloud className="w-3.5 h-3.5" />
-                    Optional: Google Cloud Backup
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setAutoCloudSync((v) => !v)}
-                      className={`px-3 py-2 rounded-xl border text-[11px] font-bold cursor-pointer ${
-                        autoCloudSync
-                          ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
-                          : 'bg-white border-slate-300 text-slate-600'
-                      }`}
-                    >
-                      {autoCloudSync ? 'Auto-Sync ON' : 'Auto-Sync OFF'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={cloudBusy}
-                      onClick={() => void handleSyncToFirestore(false)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl royal-blue-gradient text-white font-bold text-xs disabled:opacity-50 cursor-pointer shadow-sm"
-                    >
-                      <Cloud className="w-3.5 h-3.5" />
-                      {cloudBusy ? 'Syncing...' : 'Save to Firestore'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={cloudBusy}
-                      onClick={() => void handleRestoreFromFirestore('merge', false)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs disabled:opacity-50 cursor-pointer shadow-sm"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      Restore from Firestore
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void signOut(auth)}
-                      className="px-2.5 py-2 rounded-xl bg-white border border-slate-300 text-[11px] text-slate-600 hover:text-slate-900 cursor-pointer"
-                    >
-                      Disconnect
-                    </button>
-                  </>
-                )}
-              </div>
+              <button
+                type="button"
+                disabled={backupAllBusy || vaultBusy || cloudBusy}
+                onClick={() => void handleBackupEverythingNow()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-sm cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                {backupAllBusy ? 'Backing Up All…' : 'Backup Everything Now'}
+              </button>
             </div>
 
+            {vaultError && (
+              <div className="p-2.5 rounded-xl bg-amber-100 border border-amber-300 text-[11px] text-amber-950 font-semibold flex flex-wrap items-center justify-between gap-2">
+                <span>{vaultError}</span>
+                <button
+                  type="button"
+                  disabled={vaultBusy}
+                  onClick={() => {
+                    vaultRestoreCooldownUntilRef.current = 0;
+                    void handleVaultRestore(false);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-amber-700 text-white text-[10px] font-bold cursor-pointer"
+                >
+                  Restore Vault Now
+                </button>
+              </div>
+            )}
+
             {cloudSyncError && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold flex flex-wrap items-center justify-between gap-2">
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold flex flex-wrap items-center justify-between gap-2">
                 <span>Cloud Sync Warning: {cloudSyncError}</span>
                 {isGoogleOwnerReady && (
                   <button
@@ -2786,31 +2823,224 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                     onClick={() => void handleRestoreFromFirestore('merge', false)}
                     className="px-3 py-1 rounded-lg bg-red-600 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
                   >
-                    Retry Merge Restore
+                    Retry Restore
                   </button>
                 )}
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-blue-200">
-              <div className="flex flex-wrap items-center gap-4 text-[11px] font-mono text-slate-700">
-                <span>
-                  Live Server:{' '}
-                  <strong className="text-slate-900">
-                    {users.length} users · {deposits.length} deposits · {withdrawals.length} withdrawals
-                  </strong>
+            {/* 3 Connection Cards */}
+            <div className="grid gap-3 md:grid-cols-3">
+              {/* Layer 1: Permanent Server DB */}
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 flex flex-col justify-between gap-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-slate-900">1. Server Database</span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        storageStatus?.postgresConnected
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {storageStatus?.postgresConnected ? 'Connected 24/7' : 'Not Connected'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    {storageStatus?.postgresConnected
+                      ? `Permanent Cloud SQL active (${storageStatus.postgresUserCount} members · ${storageStatus.postgresDailyCount} daily backups). Data stays safe even when offline.`
+                      : 'Temporary server disk on this host. Use your AI Studio published URL (Cloud SQL active) or connect Google Backup & download a backup file below.'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {storageStatus?.postgresConnected ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={vaultBusy}
+                        onClick={() => void handlePostgresSyncNow()}
+                        className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-600 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        Save DB
+                      </button>
+                      <button
+                        type="button"
+                        disabled={vaultBusy}
+                        onClick={() => void handlePostgresRestoreNow()}
+                        className="px-3 py-1.5 rounded-lg bg-white border border-teal-300 text-teal-800 hover:bg-teal-50 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        Restore DB
+                      </button>
+                    </>
+                  ) : (
+                    <span className="text-[10px] font-semibold text-amber-800">
+                      Connect Layer 2 or 3 right now to keep every member safe.
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Layer 2: Google Cloud Backup (Firestore) */}
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 flex flex-col justify-between gap-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-slate-900">2. Google Cloud Backup</span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        isGoogleOwnerReady ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'
+                      }`}
+                    >
+                      {isGoogleOwnerReady ? 'Connected' : 'Ready to Connect'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    {cloudBackupMeta?.exists
+                      ? `Cloud saved: ${cloudBackupMeta.userCount} members · ${cloudBackupMeta.depositCount} deposits · ₹${cloudBackupMeta.totalBalance.toLocaleString()}`
+                      : isGoogleOwnerReady
+                      ? 'Signed in. Tap Save to Cloud to lock in your current members permanently.'
+                      : 'Sign in with your Owner Google account for automatic encrypted cloud sync across all devices.'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {!isGoogleOwnerReady ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleGoogleConnect()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer shadow-xs"
+                    >
+                      <Cloud className="w-3.5 h-3.5" />
+                      Connect Google Backup
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={cloudBusy}
+                        onClick={() => void handleSyncToFirestore(false)}
+                        className="px-3 py-1.5 rounded-lg royal-blue-gradient text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {cloudBusy ? 'Syncing…' : 'Save Cloud'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={cloudBusy}
+                        onClick={() => void handleRestoreFromFirestore('merge', false)}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        Restore Cloud
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAutoCloudSync((v) => !v)}
+                        className={`px-2 py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                          autoCloudSync
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                            : 'bg-white border-slate-300 text-slate-600'
+                        }`}
+                      >
+                        {autoCloudSync ? 'Auto ON' : 'Auto OFF'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void signOut(auth)}
+                        className="px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-[10px] text-slate-500 hover:text-slate-800 cursor-pointer"
+                      >
+                        Sign Out
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Layer 3: Browser Vault + Offline File Backup */}
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 flex flex-col justify-between gap-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-slate-900">3. Device Vault &amp; File</span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        vaultMeta?.exists ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {vaultMeta?.exists ? `${vaultMeta.userCount} saved · ${vaultMeta.dailySnapshotCount}d` : 'Empty'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    Save an offline copy inside this browser or download a JSON backup file to your phone/tablet so you
+                    can restore anywhere in 1 tap.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <input
+                    ref={backupFileInputRef}
+                    type="file"
+                    accept="application/json,.json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleUploadJsonFile(f);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={vaultBusy}
+                    onClick={() => void handleVaultSave(false, false)}
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Save Vault
+                  </button>
+                  <button
+                    type="button"
+                    disabled={vaultBusy}
+                    onClick={() => {
+                      vaultRestoreCooldownUntilRef.current = 0;
+                      void handleVaultRestore(false);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Restore Vault
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadJsonBackup()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-blue-700 hover:bg-blue-50 text-[11px] font-bold cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    Download
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => backupFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-emerald-700 hover:bg-emerald-50 text-[11px] font-bold cursor-pointer"
+                  >
+                    <Upload className="w-3 h-3" />
+                    Upload
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80 text-[10px] font-mono text-slate-700">
+              <div className="flex flex-wrap gap-1.5">
+                <span className="px-2 py-0.5 rounded bg-white border border-slate-200">
+                  Live: <strong>{users.length}</strong> members
                 </span>
-                <span>
-                  Cloud Snapshot:{' '}
-                  {cloudBackupMeta?.exists
-                    ? `${cloudBackupMeta.userCount} users · ${cloudBackupMeta.depositCount} deposits · ${cloudBackupMeta.withdrawalCount} withdrawals · ₹${cloudBackupMeta.totalBalance.toLocaleString()}`
-                    : isGoogleOwnerReady
-                    ? 'No cloud snapshot yet (click Save to Firestore)'
-                    : 'Sign in with Google to view'}
+                <span className="px-2 py-0.5 rounded bg-white border border-slate-200">
+                  Deposits: <strong>{deposits.length}</strong>
+                </span>
+                <span className="px-2 py-0.5 rounded bg-white border border-slate-200">
+                  Withdrawals: <strong>{withdrawals.length}</strong>
+                </span>
+                <span className="px-2 py-0.5 rounded bg-white border border-slate-200">
+                  Bets: <strong>{recentGameBets.length}</strong>
+                </span>
+                <span className="px-2 py-0.5 rounded bg-white border border-slate-200">
+                  Logins: <strong>{authLogs.length}</strong>
                 </span>
                 {cloudBackupMeta?.updatedAtMs ? (
-                  <span className="text-blue-700 font-semibold">
-                    Last Saved: {new Date(cloudBackupMeta.updatedAtMs).toLocaleString()}
+                  <span className="px-2 py-0.5 rounded bg-white border border-blue-200 text-blue-700 font-semibold">
+                    Cloud: {new Date(cloudBackupMeta.updatedAtMs).toLocaleString()}
                   </span>
                 ) : null}
                 {legacyCounts &&
@@ -2818,51 +3048,18 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                     legacyCounts.withdrawalsCount > 0 ||
                     legacyCounts.paymentProofsCount > 0 ||
                     legacyCounts.legacyBackupExists) && (
-                    <span className="inline-flex items-center gap-2 text-amber-700 font-semibold">
-                      <span>
-                        Old Nexa VIP Docs Found ({legacyCounts.usersCount} users / {legacyCounts.withdrawalsCount} wd
-                        {legacyCounts.legacyBackupExists ? ' + old snapshot' : ''})
-                      </span>
-                      <button
-                        type="button"
-                        disabled={cloudBusy}
-                        onClick={() => void handleCleanLegacyCloudOnly()}
-                        className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-sans font-bold cursor-pointer disabled:opacity-50"
-                      >
-                        Clean Old Nexa VIP Cloud Docs
-                      </button>
-                    </span>
+                    <button
+                      type="button"
+                      disabled={cloudBusy}
+                      onClick={() => void handleCleanLegacyCloudOnly()}
+                      className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-sans font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      Clean Old Legacy Cloud Docs
+                    </button>
                   )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  ref={backupFileInputRef}
-                  type="file"
-                  accept="application/json,.json"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleUploadJsonFile(f);
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleDownloadJsonBackup()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-blue-700 hover:bg-blue-50 text-[11px] font-bold cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Download JSON Backup
-                </button>
-                <button
-                  type="button"
-                  onClick={() => backupFileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-emerald-700 hover:bg-emerald-50 text-[11px] font-bold cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  Restore JSON File
-                </button>
+              <div>
                 {confirmFreshReset ? (
                   <div className="inline-flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-lg px-2 py-1">
                     <span className="text-[10px] font-bold text-red-700">Wipe ALL players &amp; start fresh?</span>
