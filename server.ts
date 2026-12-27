@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import net from 'net';
+import dns from 'dns/promises';
 import nodemailer from 'nodemailer';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -390,11 +391,16 @@ function prune365Days<T extends { createdAtMs?: number; claimedAtMs?: number; ti
   nowMs: number = Date.now()
 ): T[] {
   const cutoff = nowMs - RETENTION_365D_MS;
+  const getTs = (item: T) => {
+    const ts = Number(item?.createdAtMs ?? item?.timestampMs ?? item?.claimedAtMs ?? 0);
+    return Number.isFinite(ts) ? ts : 0;
+  };
   return (items || [])
     .filter((item) => {
       const ts = Number(item?.createdAtMs ?? item?.timestampMs ?? item?.claimedAtMs ?? nowMs);
       return !Number.isFinite(ts) || ts >= cutoff;
     })
+    .sort((a, b) => getTs(b) - getTs(a))
     .slice(0, maxItems);
 }
 
@@ -1549,7 +1555,16 @@ async function flushPostgresSync(reason: string = 'save'): Promise<boolean> {
 
 function schedulePostgresSync(reason: string = 'save') {
   if (!pgPool || !pgConnected) return;
-  if (reason === 'reset' || reason === 'admin_delete' || reason === 'restore' || reason === 'force') {
+  if (
+    reason === 'reset' ||
+    reason === 'admin_delete' ||
+    reason === 'restore' ||
+    reason === 'force' ||
+    reason === 'deposit' ||
+    reason === 'deposit_resolve' ||
+    reason === 'withdraw' ||
+    reason === 'register'
+  ) {
     if (pgSyncTimer) {
       clearTimeout(pgSyncTimer);
       pgSyncTimer = null;
@@ -2535,7 +2550,7 @@ async function startServer() {
     }
 
     recordAuthEvent(newUser, 'register', ipHash, now);
-    saveStore();
+    saveStore('register');
 
     const token = signUserToken(uid);
     const rememberToken = rememberMe ? signRememberToken(uid) : undefined;
@@ -4843,7 +4858,7 @@ async function startServer() {
       createdAtMs: now,
     };
     store.transactions[user.uid] = prune365Days([tx, ...(store.transactions[user.uid] || [])], 25000, now);
-    saveStore();
+    saveStore('deposit');
 
     return res.json({
       ok: true,
@@ -4956,7 +4971,7 @@ async function startServer() {
         createdAtMs: now,
       };
       store.transactions[user.uid] = prune365Days([pendingTx, ...(store.transactions[user.uid] || [])], 25000, now);
-      saveStore();
+      saveStore('deposit');
 
       return res.json({
         ok: true,
@@ -5013,7 +5028,7 @@ async function startServer() {
     dep.razorpayPaymentId = razorpay_payment_id;
     dep.referenceId = razorpay_payment_id;
     const credited = creditApprovedDeposit(user, dep, 'Auto-verified via Razorpay Checkout', true);
-    if (credited) saveStore();
+    if (credited) saveStore('deposit');
 
     return res.json({
       ok: true,
@@ -5182,7 +5197,7 @@ async function startServer() {
     }
 
     const credited = creditApprovedDeposit(matchedUser, matchedDeposit, 'Auto-credited via Razorpay Webhook', true);
-    if (credited) saveStore();
+    if (credited) saveStore('deposit');
     return res.json({ ok: true, matched: true, credited });
   });
 
@@ -5343,7 +5358,7 @@ async function startServer() {
       createdAtMs: now,
     };
     store.withdrawals.unshift(createdWithdrawal);
-    saveStore();
+    saveStore('withdraw');
 
     const userWithdrawals = store.withdrawals
       .filter((w) => w.userId === user.uid)
@@ -7503,7 +7518,12 @@ async function startServer() {
         });
       }
     }
-    allDeposits.sort((a, b) => b.createdAtMs - a.createdAtMs);
+    allDeposits.sort((a, b) => {
+      const aPending = a.status === 'Pending' ? 1 : 0;
+      const bPending = b.status === 'Pending' ? 1 : 0;
+      if (aPending !== bPending) return bPending - aPending;
+      return Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0);
+    });
     const nowMs = Date.now();
 
     const trackedUsers = Object.values(store.users)
@@ -7563,6 +7583,11 @@ async function startServer() {
         beneficiaryLabel: wd.beneficiaryLabel || matchedBen?.label || '',
         beneficiaries: userBens,
       };
+    }).sort((a, b) => {
+      const aPending = a.status === 'Pending' || a.status === 'Processing' ? 1 : 0;
+      const bPending = b.status === 'Pending' || b.status === 'Processing' ? 1 : 0;
+      if (aPending !== bPending) return bPending - aPending;
+      return Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0);
     });
 
     const retainedAuthLogs = prune365Days(store.authLogs || [], 100000, nowMs);
@@ -8354,7 +8379,7 @@ async function startServer() {
       }
     }
 
-    saveStore();
+    saveStore('deposit_resolve');
     return res.json({ ok: true, deposit: dep, user: sanitizePublicUser(user) });
   });
 
@@ -8544,6 +8569,210 @@ async function startServer() {
     return res.json({ ok: true, user: sanitizePublicUser(user) });
   });
 
+  app.post('/api/admin/member-add', async (req, res) => {
+    if (!verifyAdminToken(req.headers.authorization)) {
+      return res.status(401).json({ error: 'Unauthorized admin session.' });
+    }
+    const {
+      mobile,
+      uidNumber,
+      fullName,
+      depositAmount,
+      referenceId,
+      password,
+      method,
+    } = req.body as {
+      mobile?: string;
+      uidNumber?: string;
+      fullName?: string;
+      depositAmount?: number;
+      referenceId?: string;
+      password?: string;
+      method?: 'UPI' | 'CRYPTO';
+    };
+
+    const rawPhone = String(mobile || '').trim();
+    const normPhone = normalizePhoneNumber(rawPhone);
+    if (!normPhone || normPhone.length < 10) {
+      return res.status(400).json({ error: 'Enter a valid mobile number (at least 10 digits).' });
+    }
+
+    const cleanUidNum = String(uidNumber || '').replace(/\D/g, '').slice(0, 12);
+    const depNum = Number(depositAmount || 0);
+    if (!Number.isFinite(depNum) || depNum < 0 || depNum > 500000) {
+      return res.status(400).json({ error: 'Enter a valid deposit amount (0 to 500,000).' });
+    }
+    const depMethod: 'UPI' | 'CRYPTO' = method === 'CRYPTO' ? 'CRYPTO' : 'UPI';
+    const cleanRef = String(referenceId || '').trim().slice(0, 120) || `MANUAL_${Date.now()}`;
+    const now = Date.now();
+
+    let existingUid = store.phoneIndex[normPhone];
+    if (!existingUid && cleanUidNum) {
+      const matchedByUid = Object.values(store.users).find((u) => String(u.uidNumber || '') === cleanUidNum);
+      if (matchedByUid) existingUid = matchedByUid.uid;
+    }
+
+    let user: StoredPhoneUser;
+    let existed = false;
+    if (existingUid && store.users[existingUid]) {
+      existed = true;
+      user = normalizeUserRecord(store.users[existingUid], store.users);
+      if (cleanUidNum && !user.uidNumber) user.uidNumber = cleanUidNum;
+      if (fullName && fullName.trim()) user.fullName = fullName.trim().slice(0, 60);
+      user.adminUpdatedAtMs = now;
+    } else {
+      const uid = `ph_${crypto.createHash('sha256').update(`${normPhone}_${now}`).digest('hex').slice(0, 16)}`;
+      const finalUidNum = cleanUidNum || String(100000 + crypto.randomInt(0, 900000));
+      const handle =
+        fullName && fullName.trim()
+          ? fullName.trim().slice(0, 60)
+          : `MEMBER${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+      const refCode = `MG${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      const rawPwd =
+        password && password.trim().length >= 6
+          ? password.trim()
+          : crypto.randomBytes(6).toString('base64url');
+      const displayMobile = rawPhone.startsWith('+') ? rawPhone : `+91${normPhone.slice(-10)}`;
+
+      user = {
+        uid,
+        uidNumber: finalUidNum,
+        fullName: handle,
+        email: `${normPhone}@phone.maharajgames`,
+        country: 'India (+91)',
+        mobile: displayMobile.slice(0, 32),
+        normalizedPhone: normPhone,
+        passwordCreds: hashSecret(rawPwd),
+        balance: 0,
+        wagerRequired: 0,
+        totalWagered: 0,
+        firstDepositBonusClaimed: false,
+        miningSpeed: 1,
+        planId: 'free',
+        planName: 'VIP0',
+        adFree: false,
+        planExpiresAt: '',
+        lastClaimAt: 0,
+        nextClaimAt: 0,
+        lastLoginAtMs: now,
+        isOnline: false,
+        lastAuthEvent: 'register',
+        depositClicksCount: 0,
+        lastDepositClickMs: 0,
+        vipExp: 0,
+        vipLevel: 0,
+        vipHistory: [],
+        inviteSpins: 0,
+        inviteWheelAmount: randomWheelInitAmount(),
+        inviteWheelCycleStartMs: now,
+        inviteWheelSpinsInCycle: 0,
+        wheelIntroBoxOpened: false,
+        attendanceDays: 0,
+        attendanceLastDate: '',
+        attendanceClaimedCount: 0,
+        claimedInviteTiers: [],
+        claimedMissionIds: [],
+        dailyDepositAmount: 0,
+        dailyBetAmount: 0,
+        statsDateStr: getIstDateStr(now),
+        totalApprovedDeposits: 0,
+        qualifyingInviteDepositsCount: 0,
+        dailyGiftLastDate: '',
+        giftClaims: [],
+        referralCode: refCode,
+        referredBy: '',
+        referralCount: 0,
+        referralEarnings: 0,
+        boostCountToday: 0,
+        boostLastDate: '',
+        banned: false,
+        emailVerified: true,
+        registrationIpHash: 'owner_manual',
+        createdAtMs: now,
+        adminUpdatedAtMs: now,
+      };
+      store.users[uid] = user;
+      store.phoneIndex[normPhone] = uid;
+      store.referralCodeIndex[refCode] = uid;
+      store.referrals[uid] = [];
+      store.authLogs = prune365Days(
+        [
+          {
+            id: `auth_${now}_${Math.random().toString(36).slice(2, 7)}`,
+            userId: uid,
+            uidNumber: finalUidNum,
+            phoneNumber: displayMobile,
+            fullName: handle,
+            event: 'register',
+            timestampMs: now,
+            ipHash: 'owner_manual',
+          },
+          ...(store.authLogs || []),
+        ],
+        100000,
+        now
+      );
+    }
+
+    let createdDeposit: StoredDeposit | null = null;
+    if (depNum > 0) {
+      const depId = `dep_${now}_${Math.random().toString(36).slice(2, 7)}`;
+      createdDeposit = {
+        id: depId,
+        userId: user.uid,
+        method: depMethod,
+        channel: 'Owner Manual Entry',
+        amount: depNum,
+        bonusAmount: 0,
+        bonusClaimRequested: false,
+        bonusOptOut: true,
+        totalCredited: depNum,
+        referenceId: cleanRef,
+        status: 'Pending',
+        createdAtMs: now,
+      };
+      store.deposits[user.uid] = prune365Days([createdDeposit, ...(store.deposits[user.uid] || [])], 25000, now);
+      store.transactions[user.uid] = prune365Days(
+        [
+          {
+            id: depId,
+            userId: user.uid,
+            type: 'Deposit',
+            amount: depNum,
+            status: 'Pending',
+            description: `${depMethod} (Owner Manual Entry) ₹${depNum} — Pending`,
+            walletAddress: cleanRef,
+            txHash: cleanRef,
+            createdAtMs: now,
+          },
+          ...(store.transactions[user.uid] || []),
+        ],
+        25000,
+        now
+      );
+      creditApprovedDeposit(user, createdDeposit, 'Owner manual approved deposit', false);
+    }
+
+    saveStore('restore_await');
+    if (CLOUD_SQL_CONFIGURED) {
+      await ensureCloudSqlHydrated();
+      if (!pgPool) pgPool = getCloudSqlPool();
+    }
+    let pgSynced = false;
+    if (pgPool) {
+      pgConnected = true;
+      pgSynced = await flushPostgresSync('restore');
+    }
+    return res.json({
+      ok: true,
+      existed,
+      pgSynced,
+      user: sanitizePublicUser(user),
+      deposit: createdDeposit,
+      storageStatus: getStorageStatus(),
+    });
+  });
+
   app.post('/api/admin/phone-user-delete', (req, res) => {
     if (!verifyAdminToken(req.headers.authorization)) {
       return res.status(401).json({ error: 'Unauthorized admin session.' });
@@ -8688,20 +8917,10 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/backup-restore', async (req, res) => {
-    if (!verifyAdminToken(req.headers.authorization)) {
-      return res.status(401).json({ error: 'Unauthorized admin session.' });
-    }
-    const { snapshot, mode } = req.body as {
-      snapshot?: Partial<StoreState>;
-      mode?: 'merge' | 'replace';
-    };
-    if (!snapshot || typeof snapshot !== 'object') {
-      return res.status(400).json({ error: 'Valid backup snapshot object is required.' });
-    }
-
-    const restoreMode: 'merge' | 'replace' = mode === 'replace' ? 'replace' : 'merge';
-
+  async function applySnapshotToStore(
+    snapshot: Partial<StoreState>,
+    restoreMode: 'merge' | 'replace'
+  ) {
     if (restoreMode === 'replace') {
       store.users = {};
       store.transactions = {};
@@ -8751,7 +8970,6 @@ async function startServer() {
             (incomingTouchMs === existingTouchMs &&
               (incomingUser.totalApprovedDeposits || 0) > (existing.totalApprovedDeposits || 0));
           const merged = keepIncoming ? { ...existing, ...incomingUser } : { ...incomingUser, ...existing };
-          // Never allow an empty field to erase a member's phone number or identity details during merge
           const keepNonEmpty = (a?: string, b?: string) =>
             (a && a.trim()) ? a : (b && b.trim()) ? b : (a || b || '');
           merged.mobile = keepNonEmpty(merged.mobile, keepIncoming ? existing.mobile : incomingUser.mobile);
@@ -8832,7 +9050,6 @@ async function startServer() {
     mergeRecordMap(store.transactions, snapshot.transactions, 100000);
     mergeRecordMap(store.referrals, snapshot.referrals, 10000);
 
-    // Permanently merge beneficiaries per payout type (never pruned — kept forever)
     if (snapshot.beneficiaries && typeof snapshot.beneficiaries === 'object') {
       for (const [uid, list] of Object.entries(snapshot.beneficiaries)) {
         if (!Array.isArray(list)) continue;
@@ -9013,14 +9230,163 @@ async function startServer() {
       pgSynced = await flushPostgresSync('restore');
     }
     const totalDeposits = Object.values(store.deposits).reduce((acc, arr) => acc + arr.length, 0);
-    return res.json({
-      ok: true,
+    return {
       pgSynced,
       restoredUsers: Object.keys(store.users).length,
       restoredDeposits: totalDeposits,
       restoredWithdrawals: store.withdrawals.length,
+    };
+  }
+
+  function isPrivateOrBlockedIp(ip: string): boolean {
+    const clean = ip.replace(/^\[|\]$/g, '').toLowerCase();
+    if (clean === '::1' || clean === '0.0.0.0' || clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80:')) {
+      return true;
+    }
+    const v4Match = clean.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+    const v4 = v4Match ? v4Match[1] : clean;
+    const parts = v4.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) {
+      return net.isIP(clean) === 6 ? false : true;
+    }
+    const [a, b] = parts;
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    );
+  }
+
+  app.post('/api/admin/backup-restore', async (req, res) => {
+    if (!verifyAdminToken(req.headers.authorization)) {
+      return res.status(401).json({ error: 'Unauthorized admin session.' });
+    }
+    const { snapshot, mode } = req.body as {
+      snapshot?: Partial<StoreState>;
+      mode?: 'merge' | 'replace';
+    };
+    if (!snapshot || typeof snapshot !== 'object') {
+      return res.status(400).json({ error: 'Valid backup snapshot object is required.' });
+    }
+    const restoreMode: 'merge' | 'replace' = mode === 'replace' ? 'replace' : 'merge';
+    const result = await applySnapshotToStore(snapshot, restoreMode);
+    return res.json({
+      ok: true,
+      ...result,
       storageStatus: getStorageStatus(),
     });
+  });
+
+  app.post('/api/admin/import-remote', async (req, res) => {
+    if (!verifyAdminToken(req.headers.authorization)) {
+      return res.status(401).json({ error: 'Unauthorized admin session.' });
+    }
+    const { serverUrl, passcode } = req.body as {
+      serverUrl?: string;
+      passcode?: string;
+    };
+    const rawUrl = String(serverUrl || '').trim();
+    const rawPasscode = String(passcode || '');
+    if (!rawUrl || !rawPasscode) {
+      return res.status(400).json({ error: 'Enter both your old server URL and admin passcode.' });
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl.startsWith('http://') || rawUrl.startsWith('https://') ? rawUrl : `https://${rawUrl}`);
+    } catch {
+      return res.status(400).json({ error: 'Invalid server URL.' });
+    }
+    if (parsed.protocol !== 'https:') {
+      return res.status(400).json({ error: 'Only HTTPS server URLs are supported.' });
+    }
+    const hostLower = parsed.hostname.toLowerCase();
+    if (
+      hostLower === 'localhost' ||
+      hostLower.endsWith('.local') ||
+      hostLower.endsWith('.internal') ||
+      hostLower === 'metadata.google.internal'
+    ) {
+      return res.status(400).json({ error: 'Private or local server hosts are not allowed.' });
+    }
+    try {
+      const addresses = await dns.lookup(parsed.hostname, { all: true });
+      if (!addresses.length || addresses.some((entry) => isPrivateOrBlockedIp(entry.address))) {
+        return res.status(400).json({ error: 'Server URL must resolve to a public host.' });
+      }
+    } catch {
+      return res.status(400).json({ error: 'Could not reach the specified server hostname.' });
+    }
+
+    const origin = parsed.origin;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      const loginResp = await fetch(`${origin}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: rawPasscode }),
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      const loginJson = (await loginResp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        token?: string;
+        error?: string;
+      };
+      if (!loginResp.ok || !loginJson.token) {
+        return res.status(401).json({
+          error: loginJson.error || `Old server rejected login (HTTP ${loginResp.status}). Check your passcode.`,
+        });
+      }
+
+      const exportResp = await fetch(`${origin}/api/admin/backup-export`, {
+        headers: { Authorization: `Bearer ${loginJson.token}` },
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      const exportJson = (await exportResp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        snapshot?: Partial<StoreState>;
+        error?: string;
+      };
+      if (!exportResp.ok || !exportJson.snapshot || typeof exportJson.snapshot !== 'object') {
+        return res.status(502).json({
+          error: exportJson.error || `Could not download backup from old server (HTTP ${exportResp.status}).`,
+        });
+      }
+
+      const incoming = exportJson.snapshot;
+      const incomingUsersCount =
+        incoming.users && typeof incoming.users === 'object' ? Object.keys(incoming.users).length : 0;
+      const incomingDepositsCount =
+        incoming.deposits && typeof incoming.deposits === 'object'
+          ? Object.values(incoming.deposits).reduce((acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0), 0)
+          : 0;
+      const incomingWithdrawalsCount = Array.isArray(incoming.withdrawals) ? incoming.withdrawals.length : 0;
+
+      const result = await applySnapshotToStore(incoming, 'merge');
+      return res.json({
+        ok: true,
+        importedUsers: incomingUsersCount,
+        importedDeposits: incomingDepositsCount,
+        importedWithdrawals: incomingWithdrawalsCount,
+        ...result,
+        storageStatus: getStorageStatus(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error && err.name === 'AbortError'
+        ? 'Old server took too long to respond (Render may be waking up — wait 30 seconds and try again).'
+        : 'Could not connect to old server. Make sure it is awake and reachable.';
+      return res.status(502).json({ error: msg });
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   // ==========================================

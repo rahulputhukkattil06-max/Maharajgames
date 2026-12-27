@@ -186,7 +186,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
   const [soundAlerts, setSoundAlerts] = useState(true);
   const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(() => initialCache?.savedAtMs || null);
   const [liveAlertQueue, setLiveAlertQueue] = useState<
-    Array<{ id: string; kind: 'withdrawal' | 'deposit'; message: string; timeMs: number }>
+    Array<{ id: string; kind: 'withdrawal' | 'deposit' | 'member'; message: string; timeMs: number }>
   >([]);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
@@ -232,6 +232,8 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
 
   const [bannerNotice, setBannerNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [userSearch, setUserSearch] = useState('');
+  const [depositSearch, setDepositSearch] = useState('');
+  const [depositFilter, setDepositFilter] = useState<'all' | 'Pending' | 'Completed' | 'Rejected'>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Edit user modal
@@ -241,6 +243,18 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
   const [editVipExp, setEditVipExp] = useState('');
   const [editSaving, setEditSaving] = useState(false);
   const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
+
+  // Manual add / restore missing member modal
+  const [showAddMember, setShowAddMember] = useState(false);
+  const [addMobile, setAddMobile] = useState('');
+  const [addUidNumber, setAddUidNumber] = useState('');
+  const [addFullName, setAddFullName] = useState('');
+  const [addDepositAmount, setAddDepositAmount] = useState('100');
+  const [addDepositRef, setAddDepositRef] = useState('');
+  const [addDepositMethod, setAddDepositMethod] = useState<'UPI' | 'CRYPTO'>('UPI');
+  const [addPassword, setAddPassword] = useState('');
+  const [addSaving, setAddSaving] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
 
   // 365-day per-member tracking & full record modal
   const [member365Search, setMember365Search] = useState('');
@@ -290,6 +304,10 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
   const [vaultBusy, setVaultBusy] = useState(false);
   const [vaultError, setVaultError] = useState<string | null>(null);
   const [vaultRecoveryDone, setVaultRecoveryDone] = useState(false);
+  const [remoteServerUrl, setRemoteServerUrl] = useState('https://maharaj-games.onrender.com');
+  const [remotePasscode, setRemotePasscode] = useState('');
+  const [importingRemote, setImportingRemote] = useState(false);
+  const [remoteImportResult, setRemoteImportResult] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const initialSnapshotLoadedRef = useRef(false);
   const isSyncingRef = useRef(false);
@@ -328,6 +346,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
   const vaultMetaRef = useRef<LocalVaultSummary | null>(null);
   const cloudBackupMetaRef = useRef<CloudBackupSummary | null>(null);
   const vaultRestoreCooldownUntilRef = useRef<number>(0);
+  const isGoogleOwnerReadyRef = useRef<boolean>(false);
   vaultMetaRef.current = vaultMeta;
   cloudBackupMetaRef.current = cloudBackupMeta;
 
@@ -549,7 +568,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
             const freshAlerts = [
               ...newUsers.map((u) => ({
                 id: `al_usr_${u.uid}_${nowMs}`,
-                kind: 'deposit' as const,
+                kind: 'member' as const,
                 message: `NEW MEMBER REGISTERED: ${u.fullName} (UID ${u.uidNumber} · ${u.mobile})${u.referredByName ? ` invited by ${u.referredByName}` : ''}`,
                 timeMs: nowMs,
               })),
@@ -578,7 +597,9 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                   new Notification(
                     item.kind === 'withdrawal'
                       ? 'Maharaj Games · New Withdrawal Approval Needed'
-                      : 'Maharaj Games · Live Tracking Alert',
+                      : item.kind === 'deposit'
+                      ? 'Maharaj Games · New Deposit Approval Needed'
+                      : 'Maharaj Games · New Member Registered',
                     { body: item.message }
                   );
                 } catch {
@@ -620,10 +641,37 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
           knownHigherCount > 1 &&
           nextUsers.length < knownHigherCount;
 
+        const sortDepositsSafe = (list: DepositRecord[]) =>
+          [...list].sort((a, b) => {
+            const aPending = a.status === 'Pending' ? 1 : 0;
+            const bPending = b.status === 'Pending' ? 1 : 0;
+            if (aPending !== bPending) return bPending - aPending;
+            return Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0);
+          });
+
+        const sortWithdrawalsSafe = (list: WithdrawalRequest[]) =>
+          [...list].sort((a, b) => {
+            const aPending = a.status === 'Pending' || a.status === 'Processing' ? 1 : 0;
+            const bPending = b.status === 'Pending' || b.status === 'Processing' ? 1 : 0;
+            if (aPending !== bPending) return bPending - aPending;
+            return Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0);
+          });
+
+        const trimKeepingPending = <T extends { status?: string }>(sorted: T[], limit: number) => {
+          const pending = sorted.filter((x) => x.status === 'Pending' || x.status === 'Processing');
+          const rest = sorted.filter((x) => x.status !== 'Pending' && x.status !== 'Processing');
+          return [...pending, ...rest].slice(0, Math.max(limit, pending.length));
+        };
+
         if (serverShrunkAfterRestart) {
-          // MERGE live server data WITH cached data so NEW members, deposits, withdrawals,
-          // logins, and bets ALWAYS show up immediately at the top — NEVER discard live records!
-          const mergeById = <T extends { id: string }>(live: T[], cached: T[], limit: number): T[] => {
+          // MERGE live server data WITH cached data, ALWAYS sorted Pending-first then newest-first,
+          // so NEW members, deposits, withdrawals, logins, and bets NEVER disappear or get buried!
+          const mergeByIdSorted = <T extends { id: string; createdAtMs?: number; timestampMs?: number }>(
+            live: T[],
+            cached: T[],
+            limit: number,
+            customSort?: (arr: T[]) => T[]
+          ): T[] => {
             const map = new Map<string, T>();
             for (const item of cached) {
               if (item?.id) map.set(item.id, item);
@@ -631,8 +679,32 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
             for (const item of live) {
               if (item?.id) map.set(item.id, item);
             }
-            return Array.from(map.values()).slice(0, limit);
+            const combined = Array.from(map.values());
+            const ordered = customSort
+              ? customSort(combined)
+              : combined.sort(
+                  (a, b) =>
+                    Number(b.createdAtMs ?? b.timestampMs ?? 0) -
+                    Number(a.createdAtMs ?? a.timestampMs ?? 0)
+                );
+            return ordered.slice(0, limit);
           };
+
+          let prevCacheObj: CachedAdminView = {};
+          try {
+            const prevCacheRaw = window.localStorage.getItem(ADMIN_CACHED_VIEW_KEY);
+            if (prevCacheRaw) prevCacheObj = JSON.parse(prevCacheRaw) as CachedAdminView;
+          } catch {
+            prevCacheObj = {};
+          }
+
+          const mergedUsersMap = new Map<string, UserProfile>();
+          for (const u of prevCacheObj.users || []) {
+            if (u?.uid) mergedUsersMap.set(u.uid, u);
+          }
+          for (const u of nextUsers) {
+            if (u?.uid) mergedUsersMap.set(u.uid, u);
+          }
 
           setUsers((prev) => {
             const byUid = new Map<string, UserProfile>();
@@ -648,42 +720,40 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                 Math.max(a.lastLoginAtMs || 0, a.createdAtMs || 0)
             );
             highestSeenUsersCountRef.current = Math.max(highestSeenUsersCountRef.current, merged.length);
-            try {
-              const prevCacheRaw = window.localStorage.getItem(ADMIN_CACHED_VIEW_KEY);
-              const prevCache = prevCacheRaw ? (JSON.parse(prevCacheRaw) as CachedAdminView) : {};
-              window.localStorage.setItem(
-                ADMIN_CACHED_VIEW_KEY,
-                JSON.stringify({
-                  ...prevCache,
-                  users: merged,
-                  deposits: mergeById(nextDeposits, prevCache.deposits || [], 400),
-                  withdrawals: mergeById(nextWithdrawals, prevCache.withdrawals || [], 400),
-                  authLogs: mergeById(data.authLogs || [], prevCache.authLogs || [], 200),
-                  recentGameBets: mergeById(data.recentGameBets || [], prevCache.recentGameBets || [], 200),
-                  savedAtMs: Date.now(),
-                })
-              );
-            } catch {
-              // Ignore quota errors
-            }
             return merged;
           });
 
-          setDeposits((prev) => mergeById(nextDeposits, prev, 1000));
-          setWithdrawals((prev) => mergeById(nextWithdrawals, prev, 1000));
+          const mergedDepositsForCache = trimKeepingPending(
+            mergeByIdSorted(nextDeposits, prevCacheObj.deposits || [], 1000, sortDepositsSafe),
+            400
+          );
+          const mergedWithdrawalsForCache = trimKeepingPending(
+            mergeByIdSorted(nextWithdrawals, prevCacheObj.withdrawals || [], 1000, sortWithdrawalsSafe),
+            400
+          );
+          const mergedUsersForCache = Array.from(mergedUsersMap.values()).sort(
+            (a, b) =>
+              Math.max(b.lastLoginAtMs || 0, b.createdAtMs || 0) -
+              Math.max(a.lastLoginAtMs || 0, a.createdAtMs || 0)
+          );
+
+          setDeposits((prev) => mergeByIdSorted(nextDeposits, prev, 1000, sortDepositsSafe));
+          setWithdrawals((prev) => mergeByIdSorted(nextWithdrawals, prev, 1000, sortWithdrawalsSafe));
           if (Array.isArray(data.giftCodes) && data.giftCodes.length > 0) setGiftCodes(data.giftCodes);
           if (Array.isArray(data.authLogs) && data.authLogs.length > 0) {
-            setAuthLogs((prev) => mergeById(data.authLogs || [], prev, 1000));
+            setAuthLogs((prev) => mergeByIdSorted(data.authLogs || [], prev, 1000));
           }
           if (Array.isArray(data.recentGameBets) && data.recentGameBets.length > 0) {
-            setRecentGameBets((prev) => mergeById(data.recentGameBets || [], prev, 1000));
+            setRecentGameBets((prev) => mergeByIdSorted(data.recentGameBets || [], prev, 1000));
           }
           if (Array.isArray(data.recentReferrals) && data.recentReferrals.length > 0) {
             setRecentReferrals((prev) => {
               const map = new Map<string, AdminReferralActivityEntry>();
               for (const r of prev) map.set(`${r.referrerUid}:${r.referredUid}`, r);
               for (const r of data.recentReferrals || []) map.set(`${r.referrerUid}:${r.referredUid}`, r);
-              return Array.from(map.values()).slice(0, 500);
+              return Array.from(map.values())
+                .sort((a, b) => Number(b.joinedAtMs || 0) - Number(a.joinedAtMs || 0))
+                .slice(0, 500);
             });
           }
           if (data.liveSummary) setLiveSummary(data.liveSummary);
@@ -691,10 +761,33 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
           if (data.paymentConfig) setPaymentConfig(data.paymentConfig);
           if (typeof data.appBaseUrl === 'string') setAppBaseUrl(data.appBaseUrl);
 
-          highestSeenUsersCountRef.current = Math.max(highestSeenUsersCountRef.current, knownHigherCount);
+          try {
+            window.localStorage.setItem(
+              ADMIN_CACHED_VIEW_KEY,
+              JSON.stringify({
+                ...prevCacheObj,
+                users: mergedUsersForCache,
+                deposits: mergedDepositsForCache,
+                withdrawals: mergedWithdrawalsForCache,
+                authLogs: mergeByIdSorted(data.authLogs || [], prevCacheObj.authLogs || [], 200),
+                recentGameBets: mergeByIdSorted(data.recentGameBets || [], prevCacheObj.recentGameBets || [], 200),
+                savedAtMs: Date.now(),
+              })
+            );
+          } catch {
+            // Ignore quota errors
+          }
+
+          highestSeenUsersCountRef.current = Math.max(
+            highestSeenUsersCountRef.current,
+            knownHigherCount,
+            mergedUsersForCache.length
+          );
           setUsingCachedSnapshot(true);
           setLastSyncedAtMs(Date.now());
           if (Date.now() >= vaultRestoreCooldownUntilRef.current && !vaultBusyRef.current) {
+            const cloudUsers = cloudBackupMetaRef.current?.userCount || 0;
+            const vaultUsers = vaultMetaRef.current?.userCount || 0;
             if (
               data.storageStatus?.postgresConnected &&
               data.storageStatus.postgresUserCount > nextUsers.length
@@ -721,16 +814,26 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                   vaultRestoreCooldownUntilRef.current = Date.now() + 60000;
                   setRecoveringMembers(false);
                 });
+            } else if (
+              isGoogleOwnerReadyRef.current &&
+              restoreFromFirestoreRef.current &&
+              cloudUsers > vaultUsers &&
+              cloudUsers > nextUsers.length
+            ) {
+              vaultRestoreCooldownUntilRef.current = Date.now() + 60000;
+              void restoreFromFirestoreRef.current('merge', true);
             } else if (handleVaultRestoreRef.current) {
               setRecoveringMembers(true);
               void handleVaultRestoreRef.current(true);
             }
           }
         } else {
+          const orderedDeposits = sortDepositsSafe(nextDeposits);
+          const orderedWithdrawals = sortWithdrawalsSafe(nextWithdrawals);
           highestSeenUsersCountRef.current = nextUsers.length;
           setUsers(nextUsers);
-          setDeposits(nextDeposits);
-          setWithdrawals(nextWithdrawals);
+          setDeposits(orderedDeposits);
+          setWithdrawals(orderedWithdrawals);
           setGiftCodes(data.giftCodes || []);
           setAuthLogs(data.authLogs || []);
           setRecentGameBets(data.recentGameBets || []);
@@ -755,8 +858,8 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
               ADMIN_CACHED_VIEW_KEY,
               JSON.stringify({
                 users: nextUsers,
-                deposits: nextDeposits.slice(0, 400),
-                withdrawals: nextWithdrawals.slice(0, 400),
+                deposits: trimKeepingPending(orderedDeposits, 400),
+                withdrawals: trimKeepingPending(orderedWithdrawals, 400),
                 giftCodes: (data.giftCodes || []).slice(0, 200),
                 authLogs: (data.authLogs || []).slice(0, 200),
                 recentGameBets: (data.recentGameBets || []).slice(0, 200),
@@ -877,6 +980,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
       googleUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
       googleUser.emailVerified
   );
+  isGoogleOwnerReadyRef.current = isGoogleOwnerReady;
 
   const fetchServerBackupSnapshot = useCallback(async (): Promise<StoreSnapshotPayload | null> => {
     if (!adminToken) return null;
@@ -1116,6 +1220,121 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
       setBannerNotice({ type: 'success', text: 'Downloaded full 365-day JSON backup file.' });
     } catch {
       setBannerNotice({ type: 'error', text: 'Unable to download JSON backup.' });
+    }
+  };
+
+  const handleImportFromOldServer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminToken || importingRemote) return;
+    const url = remoteServerUrl.trim();
+    const pwd = remotePasscode;
+    if (!url || !pwd) {
+      setRemoteImportResult({ type: 'error', text: 'Enter both your old site URL and admin passcode.' });
+      return;
+    }
+    setImportingRemote(true);
+    setRemoteImportResult(null);
+    try {
+      const resp = await fetch('/api/admin/import-remote', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ serverUrl: url, passcode: pwd }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        importedUsers?: number;
+        importedDeposits?: number;
+        importedWithdrawals?: number;
+        restoredUsers?: number;
+        restoredDeposits?: number;
+        restoredWithdrawals?: number;
+        pgSynced?: boolean;
+        storageStatus?: typeof storageStatus;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        const msg = data.error || `Import failed (HTTP ${resp.status}).`;
+        setRemoteImportResult({ type: 'error', text: msg });
+        setBannerNotice({ type: 'error', text: msg });
+        return;
+      }
+      if (data.storageStatus) setStorageStatus(data.storageStatus);
+      if (typeof data.restoredUsers === 'number' && data.restoredUsers > 0) {
+        highestSeenUsersCountRef.current = Math.max(highestSeenUsersCountRef.current, data.restoredUsers);
+      }
+      vaultRestoreCooldownUntilRef.current = 0;
+      setVaultError(null);
+      setRecoveringMembers(false);
+      setRemotePasscode('');
+      await loadAdminData({ silent: true, force: true });
+      const msg = `Collected ${data.importedUsers || 0} members, ${data.importedDeposits || 0} deposits & ${data.importedWithdrawals || 0} withdrawals! Total now: ${data.restoredUsers || 0} members, ${data.restoredDeposits || 0} deposits, ${data.restoredWithdrawals || 0} withdrawals${data.pgSynced ? ' (saved permanently to Cloud SQL).' : '.'}`;
+      setRemoteImportResult({ type: 'success', text: msg });
+      setBannerNotice({ type: 'success', text: msg });
+    } catch {
+      const msg = 'Network error while pulling data from old server. Try again in a moment.';
+      setRemoteImportResult({ type: 'error', text: msg });
+      setBannerNotice({ type: 'error', text: msg });
+    } finally {
+      setImportingRemote(false);
+    }
+  };
+
+  const handleAddMemberSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminToken || addSaving) return;
+    setAddError(null);
+    setAddSaving(true);
+    try {
+      const resp = await fetch('/api/admin/member-add', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          mobile: addMobile.trim(),
+          uidNumber: addUidNumber.trim() || undefined,
+          fullName: addFullName.trim() || undefined,
+          depositAmount: Number(addDepositAmount || 0),
+          referenceId: addDepositRef.trim() || undefined,
+          method: addDepositMethod,
+          password: addPassword.trim() || undefined,
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        existed?: boolean;
+        pgSynced?: boolean;
+        user?: UserProfile;
+        storageStatus?: typeof storageStatus;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        setAddError(data.error || 'Could not add member.');
+        return;
+      }
+      if (data.storageStatus) setStorageStatus(data.storageStatus);
+      setShowAddMember(false);
+      const savedUid = data.user?.uidNumber || addUidNumber.trim();
+      setAddMobile('');
+      setAddUidNumber('');
+      setAddFullName('');
+      setAddDepositAmount('100');
+      setAddDepositRef('');
+      setAddPassword('');
+      setUserSearch('');
+      await loadAdminData({ silent: true, force: true });
+      setBannerNotice({
+        type: 'success',
+        text: `${data.existed ? 'Updated' : 'Added'} member UID ${savedUid}${Number(addDepositAmount || 0) > 0 ? ` with ₹${Number(addDepositAmount).toLocaleString()} approved deposit` : ''}${data.pgSynced ? ' (saved permanently to Cloud SQL).' : '.'}`,
+      });
+    } catch {
+      setAddError('Network error while adding member.');
+    } finally {
+      setAddSaving(false);
     }
   };
 
@@ -1757,9 +1976,40 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
     setConfirmPasscodeInput('');
   };
 
-  const pendingDeposits = useMemo(() => deposits.filter((d) => d.status === 'Pending'), [deposits]);
+  const pendingDeposits = useMemo(
+    () =>
+      deposits
+        .filter((d) => d.status === 'Pending')
+        .sort((a, b) => Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0)),
+    [deposits]
+  );
+  const filteredDeposits = useMemo(() => {
+    const q = depositSearch.trim().toLowerCase();
+    return [...deposits]
+      .filter((d) => (depositFilter === 'all' ? true : d.status === depositFilter))
+      .filter((d) => {
+        if (!q) return true;
+        return (
+          String(d.userName || '').toLowerCase().includes(q) ||
+          String(d.userUidNumber || '').toLowerCase().includes(q) ||
+          String(d.userMobile || '').toLowerCase().includes(q) ||
+          String(d.referenceId || '').toLowerCase().includes(q) ||
+          String(d.method || '').toLowerCase().includes(q) ||
+          String(d.amount || '').includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const aPending = a.status === 'Pending' ? 1 : 0;
+        const bPending = b.status === 'Pending' ? 1 : 0;
+        if (aPending !== bPending) return bPending - aPending;
+        return Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0);
+      });
+  }, [deposits, depositFilter, depositSearch]);
   const pendingWithdrawals = useMemo(
-    () => withdrawals.filter((w) => w.status === 'Pending' || w.status === 'Processing'),
+    () =>
+      withdrawals
+        .filter((w) => w.status === 'Pending' || w.status === 'Processing')
+        .sort((a, b) => Number(b.createdAtMs || 0) - Number(a.createdAtMs || 0)),
     [withdrawals]
   );
   const getGiftUsedCount = (g: GiftCodeRecord) =>
@@ -2784,26 +3034,54 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
               )}
             </div>
           </div>
-          {liveAlertQueue.slice(0, 3).map((al) => (
-            <div
-              key={al.id}
-              className="flex items-center justify-between gap-3 bg-white border border-amber-200 rounded-xl px-3 py-2 text-xs text-slate-900"
-            >
-              <span>
-                <span className="font-mono text-amber-700 font-bold mr-2">
-                  [{new Date(al.timeMs).toLocaleTimeString()}]
-                </span>
-                {al.message}
-              </span>
-              <button
-                type="button"
-                onClick={() => setLiveAlertQueue((prev) => prev.filter((x) => x.id !== al.id))}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"
+          {liveAlertQueue.slice(0, 5).map((al) => {
+            const targetTab: AdminTab =
+              al.kind === 'withdrawal' ? 'withdrawals' : al.kind === 'member' ? 'members' : 'deposits';
+            const btnLabel =
+              al.kind === 'withdrawal' ? 'View Withdrawal' : al.kind === 'member' ? 'View Member' : 'View Deposit';
+            return (
+              <div
+                key={al.id}
+                className="flex flex-wrap items-center justify-between gap-2 bg-white border border-amber-200 rounded-xl px-3 py-2 text-xs text-slate-900"
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
+                <span className="flex-1 min-w-[200px]">
+                  <span className="font-mono text-amber-700 font-bold mr-2">
+                    [{new Date(al.timeMs).toLocaleTimeString()}]
+                  </span>
+                  {al.message}
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (targetTab === 'members') setUserSearch('');
+                      if (targetTab === 'deposits') {
+                        setDepositSearch('');
+                        setDepositFilter('all');
+                      }
+                      setTab(targetTab);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer text-white ${
+                      al.kind === 'withdrawal'
+                        ? 'bg-emerald-600 hover:bg-emerald-500'
+                        : al.kind === 'member'
+                        ? 'bg-violet-600 hover:bg-violet-500'
+                        : 'bg-blue-600 hover:bg-blue-500'
+                    }`}
+                  >
+                    {btnLabel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLiveAlertQueue((prev) => prev.filter((x) => x.id !== al.id))}
+                    className="text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -3090,6 +3368,62 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
               </div>
             </div>
 
+            {/* 1-Tap Pull All Data from Old Server (Render / Previous Host) */}
+            <form
+              onSubmit={(e) => void handleImportFromOldServer(e)}
+              className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5 space-y-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-extrabold text-indigo-950">
+                    Pull All Data from Old Server (Render → Cloud SQL)
+                  </h3>
+                  <p className="text-[11px] text-indigo-800/90 mt-0.5">
+                    Enter your previous site URL and its admin passcode to pull and merge all members, phones,
+                    bank/UPI/USDT details, deposits, withdrawals, bets, and history straight into this database.
+                  </p>
+                </div>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-[1fr_200px_auto]">
+                <input
+                  type="url"
+                  value={remoteServerUrl}
+                  onChange={(e) => setRemoteServerUrl(e.target.value)}
+                  placeholder="https://maharaj-games.onrender.com"
+                  required
+                  className="px-3 py-2 rounded-lg border border-indigo-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-indigo-500"
+                />
+                <input
+                  type="password"
+                  value={remotePasscode}
+                  onChange={(e) => setRemotePasscode(e.target.value)}
+                  placeholder="Old admin passcode"
+                  required
+                  autoComplete="off"
+                  className="px-3 py-2 rounded-lg border border-indigo-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-indigo-500"
+                />
+                <button
+                  type="submit"
+                  disabled={importingRemote}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${importingRemote ? 'animate-spin' : ''}`} />
+                  {importingRemote ? 'Collecting All Data…' : 'Collect All Data'}
+                </button>
+              </div>
+              {remoteImportResult && (
+                <div
+                  className={`text-[11px] font-semibold px-3 py-2 rounded-lg border ${
+                    remoteImportResult.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-red-50 border-red-200 text-red-700'
+                  }`}
+                >
+                  {remoteImportResult.text}
+                </div>
+              )}
+            </form>
+
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80 text-[10px] font-mono text-slate-700">
               <div className="flex flex-wrap gap-1.5">
                 <span className="px-2 py-0.5 rounded bg-white border border-slate-200">
@@ -3213,6 +3547,82 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                 {pendingWithdrawals.length}
               </div>
             </button>
+          </div>
+
+          {/* LIVE PENDING DEPOSIT REQUESTS */}
+          <div className="bg-white border border-amber-200 rounded-2xl overflow-hidden shadow-sm">
+            <div className="px-5 py-4 border-b border-amber-200 bg-amber-50/50 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ArrowDownToLine className="w-4 h-4 text-amber-600" />
+                <h2 className="text-sm font-bold text-slate-900">
+                  Instant Deposit Approval Queue ({pendingDeposits.length} Waiting)
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDepositSearch('');
+                  setDepositFilter('all');
+                  setTab('deposits');
+                }}
+                className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-[11px] font-bold text-amber-800 hover:bg-amber-50 cursor-pointer"
+              >
+                Open All Deposits ({deposits.length})
+              </button>
+            </div>
+
+            {pendingDeposits.length === 0 ? (
+              <div className="px-5 py-6 text-center text-xs text-slate-500">
+                No pending deposits right now. New deposits appear right here automatically within 2 seconds.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200">
+                {pendingDeposits.map((dep) => (
+                  <div key={dep.id} className="p-4 flex flex-wrap items-center justify-between gap-3 bg-amber-50/20">
+                    <div className="space-y-0.5 min-w-[220px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-extrabold text-slate-900">{dep.userName || 'Member'}</span>
+                        <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold uppercase">
+                          Pending
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-bold">
+                          {dep.method} · {dep.channel}
+                        </span>
+                      </div>
+                      <div className="text-xs font-mono text-slate-600">
+                        UID: <span className="text-blue-700 font-semibold">{dep.userUidNumber || '—'}</span> · Phone:{' '}
+                        <span className="text-slate-900 font-semibold">{dep.userMobile || '—'}</span> · UTR:{' '}
+                        <span className="text-blue-700 font-bold">{dep.referenceId}</span>
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-500">
+                        Submitted: {dep.createdAtMs ? new Date(dep.createdAtMs).toLocaleString() : 'Just now'}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-lg font-mono font-black text-slate-900 mr-1">
+                        ₹{dep.amount.toLocaleString()} → ₹{dep.totalCredited.toLocaleString()}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={resolvingId === dep.id}
+                        onClick={() => void resolveDeposit(dep, 'Approved')}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Approve (₹{dep.totalCredited})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={resolvingId === dep.id}
+                        onClick={() => void resolveDeposit(dep, 'Rejected')}
+                        className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* LIVE PENDING WITHDRAWAL REQUESTS */}
@@ -4007,6 +4417,135 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
       {/* MEMBERS MANAGEMENT */}
       {tab === 'members' && (
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+          {showAddMember && (
+            <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+              <form
+                onSubmit={(e) => void handleAddMemberSubmit(e)}
+                className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md p-5 space-y-3"
+              >
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-slate-900">Add Member &amp; Approved Deposit</h3>
+                    <p className="text-[11px] text-slate-500">
+                      Saves directly to Cloud SQL and enables live tracking immediately.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddMember(false)}
+                    className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {addError && (
+                  <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">
+                    {addError}
+                  </div>
+                )}
+
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Mobile Number *</label>
+                    <input
+                      type="tel"
+                      value={addMobile}
+                      onChange={(e) => setAddMobile(e.target.value)}
+                      placeholder="+91 9876543210"
+                      required
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">UID Number</label>
+                    <input
+                      type="text"
+                      value={addUidNumber}
+                      onChange={(e) => setAddUidNumber(e.target.value)}
+                      placeholder="e.g. 959009"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Full Name (optional)</label>
+                    <input
+                      type="text"
+                      value={addFullName}
+                      onChange={(e) => setAddFullName(e.target.value)}
+                      placeholder="Auto if blank"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Password (optional)</label>
+                    <input
+                      type="text"
+                      value={addPassword}
+                      onChange={(e) => setAddPassword(e.target.value)}
+                      placeholder="Min 6 chars (auto if blank)"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Approved Deposit ₹</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={addDepositAmount}
+                      onChange={(e) => setAddDepositAmount(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Method</label>
+                    <select
+                      value={addDepositMethod}
+                      onChange={(e) => setAddDepositMethod(e.target.value as 'UPI' | 'CRYPTO')}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 bg-white focus:outline-none focus:border-blue-600"
+                    >
+                      <option value="UPI">UPI</option>
+                      <option value="CRYPTO">CRYPTO</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">UTR / Note</label>
+                    <input
+                      type="text"
+                      value={addDepositRef}
+                      onChange={(e) => setAddDepositRef(e.target.value)}
+                      placeholder="Optional"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddMember(false)}
+                    className="px-3.5 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={addSaving}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer"
+                  >
+                    {addSaving ? 'Saving…' : 'Save Member & Credit Deposit'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
           <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div className="relative flex-1 max-w-sm">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -4018,6 +4557,17 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                 className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
               />
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                setAddError(null);
+                setShowAddMember(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer shadow-sm"
+            >
+              <Users className="w-3.5 h-3.5" />
+              + Add Member / Deposit
+            </button>
           </div>
 
           <div className="overflow-x-auto">
@@ -4332,9 +4882,42 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
       {/* DEPOSIT APPROVAL QUEUE */}
       {tab === 'deposits' && (
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
-          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900">Deposit Approval Queue (UPI &amp; Crypto)</h2>
-            <span className="text-xs text-slate-500">Balance credits ONLY after Admin clicks Approve</span>
+          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Deposit Approval Queue ({pendingDeposits.length} Pending · {deposits.length} Total)
+              </h2>
+              <span className="text-xs text-slate-500">
+                Pending deposits always stay pinned at the top · Balance credits after Admin approves
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={depositSearch}
+                  onChange={(e) => setDepositSearch(e.target.value)}
+                  placeholder="Search UID, phone, UTR..."
+                  className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-500 w-48"
+                />
+              </div>
+              {(['all', 'Pending', 'Completed', 'Rejected'] as const).map((statusOpt) => (
+                <button
+                  key={statusOpt}
+                  type="button"
+                  onClick={() => setDepositFilter(statusOpt)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                    depositFilter === statusOpt
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  {statusOpt === 'all' ? 'All' : statusOpt}
+                  {statusOpt === 'Pending' ? ` (${pendingDeposits.length})` : ''}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -4349,14 +4932,16 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {deposits.length === 0 ? (
+                {filteredDeposits.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-10 text-center text-slate-500">
-                      No deposits submitted yet.
+                      {deposits.length === 0
+                        ? 'No deposits submitted yet.'
+                        : 'No deposits match the current search/filter.'}
                     </td>
                   </tr>
                 ) : (
-                  deposits.map((dep) => (
+                  filteredDeposits.map((dep) => (
                     <tr key={dep.id}>
                       <td className="py-3 px-4">
                         <div className="font-semibold text-slate-900">{dep.userName || 'Member'}</div>
