@@ -135,7 +135,7 @@ export function SupportInboxTab({ adminToken }: { adminToken: string }) {
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
             <MessageCircle className="h-4 w-4 text-orange-600" />
-            Nexavip Support Inbox
+            Maharaj Games Support Inbox
           </div>
           <RefreshCw className="h-3.5 w-3.5 text-slate-400" />
         </div>
@@ -200,9 +200,15 @@ export function SupportInboxTab({ adminToken }: { adminToken: string }) {
               }`}
             >
               <div className="mb-1 text-[10px] font-bold opacity-75">
-                {message.sender === 'staff' ? 'Nexavip Support' : 'Member'}
+                {message.sender === 'staff'
+                  ? message.body.startsWith('[AUTO] ')
+                    ? 'Auto-Reply'
+                    : 'Maharaj Games Support'
+                  : 'Member'}
               </div>
-              <p className="whitespace-pre-wrap break-words">{message.body}</p>
+              <p className="whitespace-pre-wrap break-words">
+                {message.body.startsWith('[AUTO] ') ? message.body.slice(7) : message.body}
+              </p>
               <time className="mt-1 block text-right text-[10px] opacity-70">
                 {new Date(message.createdAtMs).toLocaleString()}
               </time>

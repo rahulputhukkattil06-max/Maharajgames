@@ -1256,7 +1256,7 @@ function saveStore(reason: string = 'save') {
     console.error('[maharaj_store] saveStore error:', err);
   }
   broadcastAdminUpdate(reason);
-  if (reason !== 'init' && reason !== 'pg_restore') {
+  if (reason !== 'init' && reason !== 'pg_restore' && reason !== 'restore_await') {
     schedulePostgresSync(reason);
   }
 }
@@ -2938,6 +2938,263 @@ async function startServer() {
 
   // Support conversations are stored only in managed PostgreSQL, never in the
   // local member-data JSON store. User endpoints are scoped to the signed-in UID.
+  const liveSupportFallback = new Map<
+    string,
+    Array<{
+      id: string;
+      userId: string;
+      userUidNumber: string;
+      userName: string;
+      sender: 'member' | 'staff' | 'ai';
+      text: string;
+      createdAtMs: number;
+      readByAdmin: boolean;
+      readByMember: boolean;
+      needsAgent?: boolean;
+    }>
+  >();
+
+  function getInstantSupportReply(text: string): { reply: string; escalate: boolean; category: string } {
+    const q = text.toLowerCase();
+    if (/(agent|human|real person|person|owner|admin|help me|call|urgent)/.test(q)) {
+      return {
+        category: 'Account help',
+        escalate: true,
+        reply:
+          'We have alerted our live support team right away. A support agent will reply to you here shortly — please keep this chat open or check back in a few minutes.',
+      };
+    }
+    if (/(deposit|utr|upi|pay|credit|not credited|not received|recharge)/.test(q)) {
+      return {
+        category: 'Deposit not credited',
+        escalate: true,
+        reply:
+          'Please share your Deposit UTR/Reference ID and amount here. Our team will verify and update your balance — check Wallet → History to see live status (Success / Pending / Rejected).',
+      };
+    }
+    if (/(withdraw|bank|usdt|payout|cashout|range)/.test(q)) {
+      return {
+        category: 'Withdrawal issue',
+        escalate: true,
+        reply:
+          'Withdrawals are processed directly to your bound Bank Card, UPI, or USDT account (min ₹110, max ₹50,000, up to 3 times daily, 0% fee). Check Wallet → History for live status, or share your withdrawal amount & time here for our team to check.',
+      };
+    }
+    if (/(gift|code|bonus|promo|redeem|hub)/.test(q)) {
+      return {
+        category: 'Other',
+        escalate: false,
+        reply:
+          'To claim a gift code: bind your Bank Card in Wallet → Withdraw first, then open Promotion → Gift Codes, enter your valid code, and tap Receive. Minimum ₹100 deposit may apply to select codes.',
+      };
+    }
+    if (/(wager|turnover|bet|wingo|aviator|slot|casino|game|cricket)/.test(q)) {
+      return {
+        category: 'Game issue',
+        escalate: false,
+        reply:
+          'All bets are tracked under Account → Game History. Standard deposit wager is 1× on credited amount. If you have a question about a specific round, share the game name and period ID here.',
+      };
+    }
+    return {
+      category: 'Other',
+      escalate: true,
+      reply:
+        'Thank you for contacting Maharaj Games Support! Your message has been sent to our live support team, and we will reply here shortly.',
+    };
+  }
+
+  function mapPgRowToLiveSupportMsg(
+    row: { id: string; sender: string; body: string; created_at_ms: unknown },
+    user: StoredPhoneUser
+  ) {
+    const sender: 'member' | 'staff' | 'ai' =
+      row.sender === 'member' ? 'member' : row.body.startsWith('[AUTO] ') ? 'ai' : 'staff';
+    const text = row.body.startsWith('[AUTO] ') ? row.body.slice(7) : row.body;
+    return {
+      id: String(row.id),
+      userId: user.uid,
+      userUidNumber: String(user.uidNumber || ''),
+      userName: user.fullName || 'Member',
+      sender,
+      text,
+      createdAtMs: Number(row.created_at_ms || Date.now()),
+      readByAdmin: sender !== 'member',
+      readByMember: true,
+      needsAgent: sender === 'member' && /(agent|human|person|urgent|deposit|withdraw)/i.test(text),
+    };
+  }
+
+  async function loadOrCreateLiveSupportMessages(uid: string, user: StoredPhoneUser) {
+    if (!pgPool || !pgConnected) {
+      return {
+        messages: liveSupportFallback.get(uid) || [],
+        agentRequested: (liveSupportFallback.get(uid) || []).some((m) => m.needsAgent),
+      };
+    }
+    const convRes = await pgPool.query(
+      `SELECT id, status FROM nexavip_support_conversations
+       WHERE user_id = $1
+       ORDER BY updated_at DESC
+       LIMIT 1`,
+      [uid]
+    );
+    if (convRes.rows.length === 0) {
+      return { messages: [], agentRequested: false };
+    }
+    const convId = String(convRes.rows[0].id);
+    const msgRes = await pgPool.query(
+      `SELECT id, sender, body,
+              (EXTRACT(EPOCH FROM created_at) * 1000)::bigint AS created_at_ms
+       FROM (
+         SELECT id, sender, body, created_at
+         FROM nexavip_support_messages
+         WHERE conversation_id = $1
+         ORDER BY created_at DESC
+         LIMIT 100
+       ) m
+       ORDER BY created_at ASC`,
+      [convId]
+    );
+    const messages = msgRes.rows.map((row) => mapPgRowToLiveSupportMsg(row, user));
+    return {
+      messages,
+      agentRequested: String(convRes.rows[0].status) === 'open' && messages.some((m) => m.sender === 'member'),
+    };
+  }
+
+  app.get('/api/support/messages', async (req, res) => {
+    const uid = verifyUserToken(req.headers.authorization);
+    const user = uid ? store.users[uid] : undefined;
+    if (!uid || !user) return res.status(401).json({ error: 'Please sign in to use Live Support.' });
+    try {
+      const { messages, agentRequested } = await loadOrCreateLiveSupportMessages(uid, user);
+      return res.json({
+        ok: true,
+        teamName: 'Maharaj Games Support',
+        messages,
+        agentRequested,
+      });
+    } catch (error) {
+      console.error('[support] GET /api/support/messages error:', error);
+      return res.json({
+        ok: true,
+        teamName: 'Maharaj Games Support',
+        messages: liveSupportFallback.get(uid) || [],
+        agentRequested: false,
+      });
+    }
+  });
+
+  app.post('/api/support/messages', async (req, res) => {
+    const uid = verifyUserToken(req.headers.authorization);
+    const user = uid ? store.users[uid] : undefined;
+    if (!uid || !user) return res.status(401).json({ error: 'Please sign in to send a message.' });
+    const text = typeof req.body?.text === 'string'
+      ? req.body.text.trim()
+      : typeof req.body?.message === 'string'
+        ? req.body.message.trim()
+        : '';
+    if (!text || text.length > 2000) {
+      return res.status(400).json({ error: 'Message must contain 1 to 2000 characters.' });
+    }
+
+    const { reply, escalate, category } = getInstantSupportReply(text);
+    const nowMs = Date.now();
+    const memberMsg = {
+      id: `sup_${crypto.randomBytes(8).toString('hex')}`,
+      userId: uid,
+      userUidNumber: String(user.uidNumber || ''),
+      userName: user.fullName || 'Member',
+      sender: 'member' as const,
+      text,
+      createdAtMs: nowMs,
+      readByAdmin: false,
+      readByMember: true,
+      needsAgent: escalate,
+    };
+    const autoReplyMsg = {
+      id: `sup_${crypto.randomBytes(8).toString('hex')}`,
+      userId: uid,
+      userUidNumber: String(user.uidNumber || ''),
+      userName: user.fullName || 'Member',
+      sender: 'ai' as const,
+      text: reply,
+      createdAtMs: nowMs + 1,
+      readByAdmin: true,
+      readByMember: true,
+    };
+
+    if (pgPool && pgConnected) {
+      let client: PoolClient | undefined;
+      try {
+        client = await pgPool.connect();
+        await client.query('BEGIN');
+        const existingConv = await client.query(
+          `SELECT id FROM nexavip_support_conversations
+           WHERE user_id = $1
+           ORDER BY updated_at DESC
+           LIMIT 1
+           FOR UPDATE`,
+          [uid]
+        );
+        let convId: string;
+        if (existingConv.rows.length > 0) {
+          convId = String(existingConv.rows[0].id);
+          await client.query(
+            `UPDATE nexavip_support_conversations
+             SET last_message = $2, last_sender = 'member', status = 'open', updated_at = NOW()
+             WHERE id = $1`,
+            [convId, text.slice(0, 200)]
+          );
+        } else {
+          convId = crypto.randomBytes(16).toString('hex');
+          await client.query(
+            `INSERT INTO nexavip_support_conversations
+               (id, user_id, user_uid_number, category, status, last_message, last_sender)
+             VALUES ($1, $2, $3, $4, 'open', $5, 'member')`,
+            [convId, uid, String(user.uidNumber || '').slice(0, 32), category, text.slice(0, 200)]
+          );
+        }
+        await client.query(
+          `INSERT INTO nexavip_support_messages (id, conversation_id, sender, body)
+           VALUES ($1, $2, 'member', $3)`,
+          [memberMsg.id, convId, text]
+        );
+        await client.query(
+          `INSERT INTO nexavip_support_messages (id, conversation_id, sender, body)
+           VALUES ($1, $2, 'staff', $3)`,
+          [autoReplyMsg.id, convId, `[AUTO] ${reply}`.slice(0, 2000)]
+        );
+        await client.query('COMMIT');
+        broadcastAdminUpdate('support_message');
+        const loaded = await loadOrCreateLiveSupportMessages(uid, user);
+        return res.json({
+          ok: true,
+          teamName: 'Maharaj Games Support',
+          messages: loaded.messages,
+          escalated: escalate,
+        });
+      } catch (error) {
+        if (client) await client.query('ROLLBACK').catch(() => undefined);
+        console.error('[support] POST /api/support/messages PG error:', error);
+      } finally {
+        client?.release();
+      }
+    }
+
+    const list = liveSupportFallback.get(uid) || [];
+    list.push(memberMsg, autoReplyMsg);
+    liveSupportFallback.set(uid, list.slice(-100));
+    broadcastAdminUpdate('support_message');
+    return res.json({
+      ok: true,
+      teamName: 'Maharaj Games Support',
+      messages: list.slice(-100),
+      escalated: escalate,
+    });
+  });
+
   app.get('/api/support/conversations', async (req, res) => {
     const uid = verifyUserToken(req.headers.authorization);
     if (!uid || !store.users[uid]) return res.status(401).json({ error: 'Unauthorized session.' });
@@ -8741,13 +8998,20 @@ async function startServer() {
       if (u.referralCode) store.referralCodeIndex[u.referralCode.toUpperCase()] = u.uid;
     }
 
-    saveStore('restore');
-    if (pgPool && pgConnected) {
-      await flushPostgresSync('restore');
+    saveStore('restore_await');
+    if (CLOUD_SQL_CONFIGURED) {
+      await ensureCloudSqlHydrated();
+      if (!pgPool) pgPool = getCloudSqlPool();
+    }
+    let pgSynced = false;
+    if (pgPool) {
+      pgConnected = true;
+      pgSynced = await flushPostgresSync('restore');
     }
     const totalDeposits = Object.values(store.deposits).reduce((acc, arr) => acc + arr.length, 0);
     return res.json({
       ok: true,
+      pgSynced,
       restoredUsers: Object.keys(store.users).length,
       restoredDeposits: totalDeposits,
       restoredWithdrawals: store.withdrawals.length,

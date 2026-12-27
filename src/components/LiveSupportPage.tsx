@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  Bot,
   Headphones,
   Send,
   ShieldCheck,
@@ -110,12 +109,18 @@ export function LiveSupportPage({
         },
         body: JSON.stringify({ text: clean }),
       });
-      const data = (await resp.json()) as {
+      const rawBody = await resp.text();
+      let data: {
         ok?: boolean;
         messages?: SupportMessage[];
         escalated?: boolean;
         error?: string;
-      };
+      } = {};
+      try {
+        data = rawBody ? (JSON.parse(rawBody) as typeof data) : {};
+      } catch {
+        data = {};
+      }
       if (!resp.ok || !data.ok) {
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
         setError(data.error || 'Could not send message. Please try again.');
@@ -132,7 +137,7 @@ export function LiveSupportPage({
       }
     } catch {
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
-      setError('Network error. Please try again.');
+      setError('Unable to reach support right now. Please try again.');
       setInput(clean);
     } finally {
       setSending(false);
@@ -163,10 +168,10 @@ export function LiveSupportPage({
             className="w-10 h-10 rounded-full object-cover border-2 border-amber-300 bg-[#0B1B34] shrink-0"
           />
           <div className="min-w-0">
-            <div className="text-sm font-extrabold truncate">{teamName}</div>
-            <div className="text-[11px] text-orange-100 flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-300" />
-              <span>AI + Live Agent Support · UID {user.uidNumber}</span>
+            <h1 className="text-sm font-extrabold truncate leading-tight">{teamName}</h1>
+            <div className="text-[11px] text-orange-100 flex items-center gap-1.5 mt-0.5 truncate">
+              <span className="w-2 h-2 rounded-full bg-emerald-300 shrink-0" />
+              <span className="truncate">Live Support · UID {user.uidNumber}</span>
             </div>
           </div>
         </div>
@@ -209,7 +214,7 @@ export function LiveSupportPage({
                   <span>{teamName}</span>
                 </div>
                 <p className="text-xs text-slate-800 leading-relaxed">
-                  Hello <strong>{user.fullName}</strong>! Ask me anything about deposits, withdrawals, wager, Gift Hub, or games. Need a real person? Tap <strong>Contact Agent</strong> anytime and our team will be alerted immediately.
+                  Hello <strong>{user.fullName}</strong>! Ask us anything about deposits, withdrawals, wager, Gift Hub, or games. Tap <strong>Contact Agent</strong> anytime to reach our live support team directly.
                 </p>
               </div>
             </div>
@@ -225,7 +230,7 @@ export function LiveSupportPage({
                   {!isMember && (
                     isAi ? (
                       <div className="w-8 h-8 rounded-full bg-orange-100 border border-orange-200 text-[#EA580C] flex items-center justify-center shrink-0">
-                        <Bot className="w-4 h-4" />
+                        <ShieldCheck className="w-4 h-4" />
                       </div>
                     ) : (
                       <img
@@ -251,7 +256,7 @@ export function LiveSupportPage({
                           isAi ? 'text-[#EA580C]' : 'text-amber-300'
                         }`}
                       >
-                        {isAi ? 'AI Assistant' : 'Live Support Agent'}
+                        {isAi ? 'Maharaj Games Support' : 'Live Support Agent'}
                       </div>
                     )}
                     <div className="text-xs leading-relaxed whitespace-pre-wrap break-words">

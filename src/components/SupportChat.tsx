@@ -162,7 +162,7 @@ export function SupportChat({ phoneToken }: { phoneToken: string | null }) {
         <div className="flex items-center gap-2">
           <MessageCircle className="w-5 h-5" />
           <div>
-            <h2 className="text-sm font-bold">Nexavip Support</h2>
+            <h2 className="text-sm font-bold">Maharaj Games Support</h2>
             <p className="text-[11px] text-orange-50">Send a message to the support team</p>
           </div>
         </div>
@@ -234,9 +234,11 @@ export function SupportChat({ phoneToken }: { phoneToken: string | null }) {
               }`}
             >
               <div className="mb-1 text-[10px] font-bold opacity-75">
-                {message.sender === 'member' ? 'You' : 'Nexavip Support'}
+                {message.sender === 'member' ? 'You' : 'Maharaj Games Support'}
               </div>
-              <p className="whitespace-pre-wrap break-words">{message.body}</p>
+              <p className="whitespace-pre-wrap break-words">
+                {message.body.startsWith('[AUTO] ') ? message.body.slice(7) : message.body}
+              </p>
               <time className="mt-1 block text-right text-[10px] opacity-70">
                 {formatTime(message.createdAtMs)}
               </time>

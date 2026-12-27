@@ -324,6 +324,10 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
   const lastServerCountsRef = useRef<{ users: number; deposits: number; withdrawals: number } | null>(null);
   const handleVaultRestoreRef = useRef<((silent?: boolean) => Promise<void>) | null>(null);
   const cacheHydratedRef = useRef<boolean>(Boolean(initialCache));
+  const vaultMetaRef = useRef<LocalVaultSummary | null>(null);
+  const cloudBackupMetaRef = useRef<CloudBackupSummary | null>(null);
+  vaultMetaRef.current = vaultMeta;
+  cloudBackupMetaRef.current = cloudBackupMeta;
 
   useEffect(() => {
     const checkInstalled = () => {
@@ -444,14 +448,15 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
   }, [refreshAdminAuthStatus]);
 
   const loadAdminData = useCallback(
-    async (opts?: { silent?: boolean; allowShrink?: boolean }) => {
+    async (opts?: { silent?: boolean; allowShrink?: boolean; force?: boolean }) => {
       if (!adminToken) return;
       const silent = Boolean(opts?.silent);
       const allowShrink = Boolean(opts?.allowShrink);
-      if (silent && Date.now() < rateLimitUntilRef.current) {
+      const force = Boolean(opts?.force);
+      if (silent && !force && Date.now() < rateLimitUntilRef.current) {
         return;
       }
-      if (isSyncingRef.current) {
+      if (isSyncingRef.current && !force) {
         pendingResyncRef.current = true;
         return;
       }
@@ -600,20 +605,41 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
         }
 
         // CRITICAL ANTI-FLASH / ANTI-CACHE-WIPE GUARD:
-        // If the server restarted on temporary disk and returned fewer members (e.g. 1)
-        // than our cached/known snapshot (e.g. 78), DO NOT overwrite the displayed list or cache!
+        // If the server returned fewer members (e.g. 1) than our cached/known snapshot or
+        // cloud/vault backup (e.g. 78), DO NOT overwrite the displayed list or cache!
+        const knownHigherCount = Math.max(
+          highestSeenUsersCountRef.current,
+          vaultMetaRef.current?.userCount || 0,
+          cloudBackupMetaRef.current?.userCount || 0
+        );
         const serverShrunkAfterRestart =
           !allowShrink &&
           !wipedFresh &&
-          highestSeenUsersCountRef.current > 1 &&
-          nextUsers.length < highestSeenUsersCountRef.current;
+          knownHigherCount > 1 &&
+          nextUsers.length < knownHigherCount;
 
         if (serverShrunkAfterRestart) {
+          highestSeenUsersCountRef.current = Math.max(highestSeenUsersCountRef.current, knownHigherCount);
           setRecoveringMembers(true);
           setUsingCachedSnapshot(true);
           if (data.paymentConfig) setPaymentConfig(data.paymentConfig);
           if (typeof data.appBaseUrl === 'string') setAppBaseUrl(data.appBaseUrl);
-          if (handleVaultRestoreRef.current && !vaultBusyRef.current) {
+          if (
+            data.storageStatus?.postgresConnected &&
+            data.storageStatus.postgresUserCount > nextUsers.length &&
+            !vaultBusyRef.current
+          ) {
+            void fetch('/api/admin/postgres-restore', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${adminToken}`,
+              },
+              body: JSON.stringify({}),
+            }).then((r) => {
+              if (r.ok) void loadAdminData({ silent: true, force: true });
+            });
+          } else if (handleVaultRestoreRef.current && !vaultBusyRef.current) {
             void handleVaultRestoreRef.current(true);
           }
         } else {
@@ -676,7 +702,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
               if (document.visibilityState === 'visible') {
                 void loadAdminData({ silent: true });
               }
-            }, 1500);
+            }, 150);
           }
         }
       }
@@ -1139,21 +1165,26 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
   };
 
   useEffect(() => {
-    if (!adminToken || !isGoogleOwnerReady || !initialServerLoaded) return;
+    if (!adminToken || !isGoogleOwnerReady) return;
     if (autoRecoveredOnceRef.current) return;
     autoRecoveredOnceRef.current = true;
 
     let cancelled = false;
+    // Scan legacy collections strictly in the background so it NEVER delays member recovery
+    void scanLegacyFirestoreCounts()
+      .then((legacy) => {
+        if (!cancelled) setLegacyCounts(legacy);
+      })
+      .catch(() => undefined);
+
     (async () => {
       let recoverySucceeded = false;
       try {
-        const [meta, legacy] = await Promise.all([
-          fetchCloudBackupMeta('maharaj_games_v2'),
-          scanLegacyFirestoreCounts(),
-        ]);
+        // FAST METADATA-FIRST CHECK (1 single Firestore read, no blocking behind initialServerLoaded!)
+        const meta = await fetchCloudBackupMeta('maharaj_games_v2');
         if (cancelled) return;
         setCloudBackupMeta(meta);
-        setLegacyCounts(legacy);
+        cloudBackupMetaRef.current = meta;
 
         let wipedFresh = false;
         try {
@@ -1162,21 +1193,18 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
           wipedFresh = false;
         }
 
-        // FAST METADATA-FIRST CHECK (1 single Firestore read):
-        // Only download the full multi-page Firestore records when the SERVER is actually missing data!
         if (meta.exists && meta.note !== 'Fresh Start' && !wipedFresh) {
-          const serverCounts = lastServerCountsRef.current || {
-            users: liveCountsSnapshotRef.current.users.length,
-            deposits: liveCountsSnapshotRef.current.depositsCount,
-            withdrawals: liveCountsSnapshotRef.current.withdrawalsCount,
-          };
+          const serverCounts = lastServerCountsRef.current;
           const cloudHasMoreData =
-            meta.userCount > serverCounts.users ||
-            meta.depositCount > serverCounts.deposits ||
-            meta.withdrawalCount > serverCounts.withdrawals ||
-            (serverCounts.users <= 1 && meta.userCount > 1);
+            !serverCounts
+              ? meta.userCount > 1 || meta.depositCount > 0 || meta.withdrawalCount > 0
+              : meta.userCount > serverCounts.users ||
+                meta.depositCount > serverCounts.deposits ||
+                meta.withdrawalCount > serverCounts.withdrawals ||
+                (serverCounts.users <= 1 && meta.userCount > 1);
 
           if (cloudHasMoreData) {
+            highestSeenUsersCountRef.current = Math.max(highestSeenUsersCountRef.current, meta.userCount);
             setRecoveringMembers(true);
             const { snapshot } = await fetchSnapshotFromFirestore('maharaj_games_v2');
             if (cancelled) return;
@@ -1191,8 +1219,22 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
             if (!resp.ok) {
               throw new Error('Server refused cloud merge-restore during startup.');
             }
+            const resData = (await resp.json()) as {
+              restoredUsers?: number;
+              storageStatus?: typeof storageStatus;
+            };
+            if (resData.storageStatus && !cancelled) {
+              setStorageStatus(resData.storageStatus);
+            }
             if (!cancelled) {
-              await loadAdminData({ silent: true });
+              if (typeof resData.restoredUsers === 'number' && resData.restoredUsers > 0) {
+                highestSeenUsersCountRef.current = Math.max(
+                  highestSeenUsersCountRef.current,
+                  resData.restoredUsers
+                );
+              }
+              setRecoveringMembers(false);
+              await loadAdminData({ silent: true, force: true });
             }
           }
         }
@@ -1217,7 +1259,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [adminToken, initialServerLoaded, isGoogleOwnerReady, loadAdminData]);
+  }, [adminToken, isGoogleOwnerReady, loadAdminData]);
 
   useEffect(() => {
     if (
@@ -1322,9 +1364,15 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
           return;
         }
         if (resData.storageStatus) setStorageStatus(resData.storageStatus);
+        if (typeof resData.restoredUsers === 'number' && resData.restoredUsers > 0) {
+          highestSeenUsersCountRef.current = Math.max(
+            highestSeenUsersCountRef.current,
+            resData.restoredUsers
+          );
+        }
         setVaultError(null);
         setRecoveringMembers(false);
-        await loadAdminData({ silent: true });
+        await loadAdminData({ silent: true, force: true });
         if (!silent) {
           setBannerNotice({
             type: 'success',
