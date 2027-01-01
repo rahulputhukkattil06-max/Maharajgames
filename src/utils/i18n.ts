@@ -277,15 +277,15 @@ const EN_COPY: I18nCopy = {
         title: '3. How to Deposit (UPI & Crypto)',
         body: [
           'Go to Wallet -> Deposit and choose either UPI Payment (2 QR scanners) or Crypto Payment (USDT).',
-          'Select or enter an amount (₹500 – ₹50,000), scan the QR code or copy the address, complete the payment, and submit your 12-digit UTR or TxHash.',
-          'Deposits usually credit within 1–5 minutes. Choose your bonus option on deposit (₹500 gets +₹100 bonus).',
+          'Select or enter an amount (₹100 – ₹50,000), scan the QR code, complete the payment, and submit your 12-digit UTR or TxHash.',
+          'Deposits usually credit within 1–5 minutes. Choose your bonus option on deposit (₹100 gets +₹28, ₹500 gets +₹100 bonus).',
         ],
       },
       {
         step: 4,
         title: '4. How to Withdraw',
         body: [
-          'Open Wallet -> Withdraw, bind your payout method (Bank Card, UPI ID, or USDT), ensure at least ₹500 in approved deposits, enter an amount (minimum ₹500), and submit.',
+          'Open Wallet -> Withdraw, bind your payout method (Bank Card, UPI ID, or USDT), ensure at least ₹500 in approved deposits, enter an amount (minimum ₹200), and submit.',
           'Complete any active wager requirement displayed on the withdrawal card before submitting.',
           'Withdrawals are usually credited within 10–30 minutes (up to 24 hours maximum for bank issues). Contact Telegram @maharajgamessupport for any payout support.',
         ],
@@ -490,15 +490,15 @@ const HI_COPY: I18nCopy = {
         title: '3. डिपॉजिट कैसे करें (UPI और Crypto)',
         body: [
           'वॉलेट -> डिपॉजिट पर जाएं और UPI पेमेंट (2 QR स्कैनर) या क्रिप्टो (USDT) चुनें।',
-          'राशि (₹500 – ₹50,000) चुनें, भुगतान पूरा करें और अपना 12 अंकों का UTR या TxHash सबमिट करें।',
-          'डिपॉजिट आमतौर पर 1–5 मिनट में क्रेडिट हो जाते हैं। डिपॉजिट पर बोनस विकल्प चुनें (₹500 पर +₹100 बोनस)।',
+          'राशि (₹100 – ₹50,000) चुनें, भुगतान पूरा करें और अपना 12 अंकों का UTR या TxHash सबमिट करें।',
+          'डिपॉजिट आमतौर पर 1–5 मिनट में क्रेडिट हो जाते हैं। डिपॉजिट पर बोनस विकल्प चुनें (₹100 पर +₹28, ₹500 पर +₹100 बोनस)।',
         ],
       },
       {
         step: 4,
         title: '4. निकासी (Withdraw) कैसे करें',
         body: [
-          'वॉलेट -> निकासी में जाएं, अपना एक स्थायी भुगतान माध्यम (बैंक कार्ड, UPI ID या USDT) बाइंड करें, कम से कम ₹500 स्वीकृत डिपॉजिट सुनिश्चित करें और न्यूनतम ₹500 राशि दर्ज करें।',
+          'वॉलेट -> निकासी में जाएं, अपना एक स्थायी भुगतान माध्यम (बैंक कार्ड, UPI ID या USDT) बाइंड करें, कम से कम ₹500 स्वीकृत डिपॉजिट सुनिश्चित करें और न्यूनतम ₹200 राशि दर्ज करें।',
           'निकासी करने से पहले सक्रिय वेजर (बेटिंग) शर्त पूरी करना आवश्यक है।',
           'निकासी 10–30 मिनट के भीतर क्रेडिट हो जाती है (बैंक देरी पर अधिकतम 24 घंटे)। सहायता के लिए टेलीग्राम @maharajgamessupport से जुड़ें।',
         ],

@@ -4921,8 +4921,8 @@ async function startServer() {
     }
 
     const numAmount = Number(amount);
-    if (!Number.isFinite(numAmount) || numAmount < 500 || numAmount > 50000) {
-      return res.status(400).json({ error: 'Deposit amount must be between ₹500 and ₹50,000.' });
+    if (!Number.isFinite(numAmount) || numAmount < 100 || numAmount > 50000) {
+      return res.status(400).json({ error: 'Deposit amount must be between ₹100 and ₹50,000.' });
     }
 
     const cleanRef = String(referenceId || '').trim().slice(0, 120);
@@ -5005,8 +5005,8 @@ async function startServer() {
     };
 
     const numAmount = Number(amount);
-    if (!Number.isFinite(numAmount) || numAmount < 500 || numAmount > 50000) {
-      return res.status(400).json({ error: 'Deposit amount must be between ₹500 and ₹50,000.' });
+    if (!Number.isFinite(numAmount) || numAmount < 100 || numAmount > 50000) {
+      return res.status(400).json({ error: 'Deposit amount must be between ₹100 and ₹50,000.' });
     }
 
     const optedOut = Boolean(bonusOptOut);
@@ -5376,7 +5376,7 @@ async function startServer() {
     };
 
     const numAmount = Number(amount);
-    const numMin = Math.max(500, Number(minWithdrawal) || 500);
+    const numMin = Math.max(200, Number(minWithdrawal) || 200);
     if (!Number.isFinite(numAmount) || numAmount < numMin || numAmount > 200000) {
       return res.status(400).json({ error: `Withdrawal amount must be between ₹${numMin} and ₹200,000.` });
     }

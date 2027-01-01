@@ -50,7 +50,7 @@ interface WalletPageProps {
   onRefreshTransactions: () => Promise<void>;
 }
 
-const QUICK_DEPOSIT_AMOUNTS = [500, 1000, 2000, 3000, 5000];
+const QUICK_DEPOSIT_AMOUNTS = [100, 200, 300, 500, 1000, 2000, 3000, 5000];
 
 interface RazorpaySuccessPayload {
   razorpay_order_id: string;
@@ -310,8 +310,8 @@ export function WalletPage({
     setSuccess(null);
 
     const numAmount = Number(depAmount);
-    if (!Number.isFinite(numAmount) || numAmount < 500 || numAmount > 50000) {
-      setError('Deposit amount must be between ₹500.00 and ₹50,000.00.');
+    if (!Number.isFinite(numAmount) || numAmount < 100 || numAmount > 50000) {
+      setError('Deposit amount must be between ₹100.00 and ₹50,000.00.');
       return;
     }
 
@@ -327,8 +327,8 @@ export function WalletPage({
     setSuccess(null);
 
     const numAmount = Number(depAmount);
-    if (!Number.isFinite(numAmount) || numAmount < 500 || numAmount > 50000) {
-      setError('Deposit amount must be between ₹500.00 and ₹50,000.00.');
+    if (!Number.isFinite(numAmount) || numAmount < 100 || numAmount > 50000) {
+      setError('Deposit amount must be between ₹100.00 and ₹50,000.00.');
       return;
     }
 
@@ -444,8 +444,8 @@ export function WalletPage({
     setSuccess(null);
 
     const numAmount = Number(depAmount);
-    if (!Number.isFinite(numAmount) || numAmount < 500 || numAmount > 50000) {
-      setError('Deposit amount must be between ₹500.00 and ₹50,000.00.');
+    if (!Number.isFinite(numAmount) || numAmount < 100 || numAmount > 50000) {
+      setError('Deposit amount must be between ₹100.00 and ₹50,000.00.');
       return;
     }
 
@@ -574,9 +574,9 @@ export function WalletPage({
     }
 
     const numAmount = Number(wdAmount);
-    const minWithdraw = 500;
+    const minWithdraw = 200;
     if (!Number.isFinite(numAmount) || numAmount < minWithdraw || numAmount > 200000) {
-      setError('Withdrawal amount must be between ₹500.00 and ₹200,000.00.');
+      setError('Withdrawal amount must be between ₹200.00 and ₹200,000.00.');
       return;
     }
     if (numAmount > user.balance) {
@@ -752,8 +752,8 @@ export function WalletPage({
   const numericDepAmount = Number(depAmount) || 0;
   const rawTierBonus = getDepositBonusForAmount(numericDepAmount);
   const selectedDepositBonus = withDepositBonus ? rawTierBonus : 0;
-  const estimatedTotalCredit = numericDepAmount >= 500 ? Number((numericDepAmount + selectedDepositBonus).toFixed(2)) : 0;
-  const estimatedWagerAdded = numericDepAmount >= 500 ? Number((numericDepAmount + selectedDepositBonus).toFixed(2)) : 0;
+  const estimatedTotalCredit = numericDepAmount >= 100 ? Number((numericDepAmount + selectedDepositBonus).toFixed(2)) : 0;
+  const estimatedWagerAdded = numericDepAmount >= 100 ? Number((numericDepAmount + selectedDepositBonus).toFixed(2)) : 0;
   const wagerLeft = Math.max(0, Number(((user.wagerRequired || 0) - (user.totalWagered || 0)).toFixed(2)));
   const usdtAmount = (numericDepAmount / Math.max(1, paymentConfig.usdtRateInr)).toFixed(2);
   const usdtDepositAddress =
@@ -929,7 +929,7 @@ export function WalletPage({
                 </div>
                 <span className="text-sm font-bold">Crypto Payment</span>
                 <span className={`text-[11px] ${depMethod === 'CRYPTO' ? 'text-orange-100' : 'text-slate-500'}`}>
-                  USDT Scanner &amp; Copy Address
+                  USDT Deposit Scanner
                 </span>
               </button>
             </div>
@@ -989,13 +989,13 @@ export function WalletPage({
               <span className="absolute left-4 top-1/2 -translate-y-1/2 font-bold text-orange-700">₹</span>
               <input
                 type="number"
-                min={500}
+                min={100}
                 max={50000}
                 step="1"
                 required
                 value={depAmount}
                 onChange={(e) => setDepAmount(e.target.value)}
-                placeholder="500.00 - 50,000.00"
+                placeholder="100.00 - 50,000.00"
                 className="w-full pl-9 pr-4 py-3 rounded-xl bg-slate-50 border border-slate-300 text-sm font-mono text-slate-900 focus:outline-none focus:border-orange-600"
               />
             </div>
@@ -1047,7 +1047,7 @@ export function WalletPage({
             </div>
 
             {/* Pre-Deposit Wager & Credit Breakdown */}
-            {numericDepAmount >= 500 && (
+            {numericDepAmount >= 100 && (
               <div className="grid grid-cols-2 gap-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="space-y-0.5">
                   <div className="text-[11px] font-semibold text-slate-500">Total Credited</div>
@@ -1078,7 +1078,7 @@ export function WalletPage({
               <p>
                 Deposits are usually credited within <strong className="text-slate-900">1–5 minutes</strong>. Minimum ₹500 total successful deposit unlocks withdrawals. Bonus tiers:{' '}
                 <strong className="text-slate-900 tabular-nums">
-                  ₹500→+₹100 · ₹1K→+₹200 · ₹2K→+₹350 · ₹3K→+₹500 · ₹5K→+₹1,250
+                  ₹100→+₹28 · ₹200→+₹56 · ₹300→+₹80 · ₹500→+₹100 · ₹1K→+₹200 · ₹2K→+₹350 · ₹3K→+₹500 · ₹5K→+₹1,250
                 </strong>
                 .
               </p>
@@ -1258,18 +1258,8 @@ export function WalletPage({
                   />
                 </div>
               )}
-              <div className="flex items-center justify-center gap-2 text-xs font-mono text-white bg-slate-900 py-2 px-3 rounded-lg border border-slate-700">
-                <span className="truncate">{paymentConfig.upiId || '8129383423@ibl'}</span>
-                <button
-                  type="button"
-                  onClick={() => void copyText('upi', paymentConfig.upiId || '8129383423@ibl')}
-                  className="text-slate-300 hover:text-white shrink-0 cursor-pointer"
-                >
-                  {copiedKey === 'upi' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                </button>
-              </div>
               <div className="text-[11px] text-slate-300 space-y-1 leading-relaxed">
-                <div>1. Scan this {upiApp} QR or copy the UPI ID above ({paymentConfig.upiId || '8129383423@ibl'}).</div>
+                <div>1. Scan this {upiApp} QR code to complete payment.</div>
                 <div>2. Pay exact ₹{numericDepAmount.toFixed(2)}, then paste the 12-digit UTR below.</div>
                 <div>3. Deposits usually credit within 1–5 minutes. Help: {supportId}</div>
               </div>
@@ -1390,20 +1380,6 @@ export function WalletPage({
             </div>
 
             <DeterministicQrSvg payload={usdtDepositAddress} size={176} />
-
-            <div className="bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-mono text-slate-800 break-all">
-              {usdtDepositAddress}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void copyText('trcAddr', usdtDepositAddress)}
-              className="w-full py-2.5 rounded-lg royal-blue-gradient text-white text-xs font-bold cursor-pointer"
-            >
-              {copiedKey === 'trcAddr'
-                ? 'Address Copied — Complete Payment & Paste TxHash!'
-                : 'Copy Address & Pay'}
-            </button>
 
             <div className="pt-2 border-t border-slate-200">
               <div className="text-2xl font-mono font-bold text-slate-800 tabular-nums">
@@ -1710,7 +1686,7 @@ export function WalletPage({
               <span className="absolute left-4 top-1/2 -translate-y-1/2 font-bold text-[#EE5D52] text-base">₹</span>
               <input
                 type="number"
-                min={500}
+                min={200}
                 max={200000}
                 step="0.01"
                 required
@@ -1801,7 +1777,7 @@ export function WalletPage({
                 <span className="text-[#EE5D52] text-[10px] mt-1">◆</span>
                 <span>
                   Withdrawal amount range{' '}
-                  <span className="text-[#EE5D52] font-mono">₹500.00-₹200,000.00</span>
+                  <span className="text-[#EE5D52] font-mono">₹200.00-₹200,000.00</span>
                 </span>
               </div>
               <div className="flex items-start gap-2">
