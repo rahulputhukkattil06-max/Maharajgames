@@ -102,7 +102,12 @@ export function AuthView({
   const getFullPhoneNumber = () => {
     const cleaned = mobile.trim();
     if (cleaned.startsWith('+')) return cleaned;
-    return `${countryCode}${cleaned.replace(/^0+/, '')}`;
+    const digitsOnly = cleaned.replace(/[^\d]/g, '').replace(/^0+/, '');
+    const codeDigits = countryCode.replace(/[^\d]/g, '');
+    if (codeDigits && digitsOnly.length > 10 && digitsOnly.startsWith(codeDigits)) {
+      return `+${digitsOnly}`;
+    }
+    return `${countryCode}${digitsOnly}`;
   };
 
   const handlePhoneLogin = async (e: React.FormEvent) => {

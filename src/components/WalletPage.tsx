@@ -50,7 +50,7 @@ interface WalletPageProps {
   onRefreshTransactions: () => Promise<void>;
 }
 
-const QUICK_DEPOSIT_AMOUNTS = [100, 200, 300, 500, 1000, 2000, 3000, 5000];
+const QUICK_DEPOSIT_AMOUNTS = [500, 1000, 2000, 3000, 5000];
 
 interface RazorpaySuccessPayload {
   razorpay_order_id: string;
@@ -201,7 +201,7 @@ export function WalletPage({
   // Strictly 2 deposit methods: App Payment (PhonePe / GPay) & CRYPTO
   const [depMethod, setDepMethod] = useState<'UPI' | 'CRYPTO'>('UPI');
   const [upiApp, setUpiApp] = useState<'PhonePe' | 'GPay'>('PhonePe');
-  const [depAmount, setDepAmount] = useState<string>('300');
+  const [depAmount, setDepAmount] = useState<string>('500');
   const [withDepositBonus, setWithDepositBonus] = useState<boolean>(true);
   const [checkoutOpen, setCheckoutOpen] = useState<boolean>(false);
   const [orderSecondsLeft, setOrderSecondsLeft] = useState<number>(900);
@@ -250,7 +250,7 @@ export function WalletPage({
   }, [boundByMethod, wdMethod]);
 
   const totalApprovedDep = Number(user.totalApprovedDeposits || 0);
-  const withdrawUnlocked = totalApprovedDep >= 100;
+  const withdrawUnlocked = totalApprovedDep >= 500;
 
   // Detect & log when a member clicks Deposit so Admin sees it live
   const notifyDepositClick = async () => {
@@ -310,8 +310,8 @@ export function WalletPage({
     setSuccess(null);
 
     const numAmount = Number(depAmount);
-    if (!Number.isFinite(numAmount) || numAmount < 100 || numAmount > 50000) {
-      setError('Deposit amount must be between ₹100.00 and ₹50,000.00.');
+    if (!Number.isFinite(numAmount) || numAmount < 500 || numAmount > 50000) {
+      setError('Deposit amount must be between ₹500.00 and ₹50,000.00.');
       return;
     }
 
@@ -327,8 +327,8 @@ export function WalletPage({
     setSuccess(null);
 
     const numAmount = Number(depAmount);
-    if (!Number.isFinite(numAmount) || numAmount < 100 || numAmount > 50000) {
-      setError('Deposit amount must be between ₹100.00 and ₹50,000.00.');
+    if (!Number.isFinite(numAmount) || numAmount < 500 || numAmount > 50000) {
+      setError('Deposit amount must be between ₹500.00 and ₹50,000.00.');
       return;
     }
 
@@ -444,8 +444,8 @@ export function WalletPage({
     setSuccess(null);
 
     const numAmount = Number(depAmount);
-    if (!Number.isFinite(numAmount) || numAmount < 100 || numAmount > 50000) {
-      setError('Deposit amount must be between ₹100.00 and ₹50,000.00.');
+    if (!Number.isFinite(numAmount) || numAmount < 500 || numAmount > 50000) {
+      setError('Deposit amount must be between ₹500.00 and ₹50,000.00.');
       return;
     }
 
@@ -574,9 +574,9 @@ export function WalletPage({
     }
 
     const numAmount = Number(wdAmount);
-    const minWithdraw = 200;
+    const minWithdraw = 500;
     if (!Number.isFinite(numAmount) || numAmount < minWithdraw || numAmount > 200000) {
-      setError('Withdrawal amount must be between ₹200.00 and ₹200,000.00.');
+      setError('Withdrawal amount must be between ₹500.00 and ₹200,000.00.');
       return;
     }
     if (numAmount > user.balance) {
@@ -752,8 +752,8 @@ export function WalletPage({
   const numericDepAmount = Number(depAmount) || 0;
   const rawTierBonus = getDepositBonusForAmount(numericDepAmount);
   const selectedDepositBonus = withDepositBonus ? rawTierBonus : 0;
-  const estimatedTotalCredit = numericDepAmount >= 100 ? Number((numericDepAmount + selectedDepositBonus).toFixed(2)) : 0;
-  const estimatedWagerAdded = numericDepAmount >= 100 ? Number((numericDepAmount + selectedDepositBonus).toFixed(2)) : 0;
+  const estimatedTotalCredit = numericDepAmount >= 500 ? Number((numericDepAmount + selectedDepositBonus).toFixed(2)) : 0;
+  const estimatedWagerAdded = numericDepAmount >= 500 ? Number((numericDepAmount + selectedDepositBonus).toFixed(2)) : 0;
   const wagerLeft = Math.max(0, Number(((user.wagerRequired || 0) - (user.totalWagered || 0)).toFixed(2)));
   const usdtAmount = (numericDepAmount / Math.max(1, paymentConfig.usdtRateInr)).toFixed(2);
   const usdtDepositAddress =
@@ -989,13 +989,13 @@ export function WalletPage({
               <span className="absolute left-4 top-1/2 -translate-y-1/2 font-bold text-orange-700">₹</span>
               <input
                 type="number"
-                min={100}
+                min={500}
                 max={50000}
                 step="1"
                 required
                 value={depAmount}
                 onChange={(e) => setDepAmount(e.target.value)}
-                placeholder="100.00 - 50,000.00"
+                placeholder="500.00 - 50,000.00"
                 className="w-full pl-9 pr-4 py-3 rounded-xl bg-slate-50 border border-slate-300 text-sm font-mono text-slate-900 focus:outline-none focus:border-orange-600"
               />
             </div>
@@ -1047,7 +1047,7 @@ export function WalletPage({
             </div>
 
             {/* Pre-Deposit Wager & Credit Breakdown */}
-            {numericDepAmount >= 100 && (
+            {numericDepAmount >= 500 && (
               <div className="grid grid-cols-2 gap-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="space-y-0.5">
                   <div className="text-[11px] font-semibold text-slate-500">Total Credited</div>
@@ -1076,9 +1076,9 @@ export function WalletPage({
                 <span>Deposit Rules &amp; Bonus Tiers</span>
               </div>
               <p>
-                Deposits are usually credited within <strong className="text-slate-900">1–5 minutes</strong>. Minimum ₹100 total successful deposit unlocks withdrawals. Bonus tiers:{' '}
+                Deposits are usually credited within <strong className="text-slate-900">1–5 minutes</strong>. Minimum ₹500 total successful deposit unlocks withdrawals. Bonus tiers:{' '}
                 <strong className="text-slate-900 tabular-nums">
-                  ₹100→+₹28 · ₹200→+₹56 · ₹300→+₹80 · ₹500→+₹100 · ₹1K→+₹200 · ₹2K→+₹350 · ₹3K→+₹500 · ₹5K→+₹1,250
+                  ₹500→+₹100 · ₹1K→+₹200 · ₹2K→+₹350 · ₹3K→+₹500 · ₹5K→+₹1,250
                 </strong>
                 .
               </p>
@@ -1710,7 +1710,7 @@ export function WalletPage({
               <span className="absolute left-4 top-1/2 -translate-y-1/2 font-bold text-[#EE5D52] text-base">₹</span>
               <input
                 type="number"
-                min={200}
+                min={500}
                 max={200000}
                 step="0.01"
                 required
@@ -1801,7 +1801,7 @@ export function WalletPage({
                 <span className="text-[#EE5D52] text-[10px] mt-1">◆</span>
                 <span>
                   Withdrawal amount range{' '}
-                  <span className="text-[#EE5D52] font-mono">₹200.00-₹200,000.00</span>
+                  <span className="text-[#EE5D52] font-mono">₹500.00-₹200,000.00</span>
                 </span>
               </div>
               <div className="flex items-start gap-2">
@@ -2007,7 +2007,7 @@ export function WalletPage({
               </h3>
               <p className="text-xs text-slate-600 leading-relaxed">
                 To verify your payout channel and unlock instant withdrawals, a minimum deposit of{' '}
-                <strong className="text-[#EA580C] font-mono">₹100.00</strong> is required first.
+                <strong className="text-[#EA580C] font-mono">₹500.00</strong> is required first.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-3 pt-1">
@@ -2023,7 +2023,7 @@ export function WalletPage({
                 onClick={() => {
                   setShowDepositPopup(false);
                   setSubTab('deposit');
-                  setDepAmount('100');
+                  setDepAmount('500');
                 }}
                 className="py-2.5 rounded-full royal-blue-gradient text-white text-xs font-bold shadow hover:opacity-95 cursor-pointer"
               >

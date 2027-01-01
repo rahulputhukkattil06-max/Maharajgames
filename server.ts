@@ -208,6 +208,7 @@ interface StoredPhoneUser {
   balance: number;
   wagerRequired: number;
   totalWagered: number;
+  appliedOwnerRules?: string[];
   firstDepositBonusClaimed: boolean;
   miningSpeed: number;
   planId: string;
@@ -862,6 +863,47 @@ function seed100GiftCodes(existing: StoredGiftCode[]): StoredGiftCode[] {
   return [...specials, ...others];
 }
 
+const OWNER_ONE_TIME_WAGER_RULES: Array<{
+  id: string;
+  phoneTail10: string;
+  uidNumber: string;
+  remainingWager: number;
+}> = [
+  {
+    id: 'wager_73209_20261227',
+    phoneTail10: '6009193001',
+    uidNumber: '160517',
+    remainingWager: 73209,
+  },
+];
+
+let pendingOwnerRuleSave = false;
+
+function getOwnerPhoneTail10(u: Partial<StoredPhoneUser>): string {
+  const digits = String(u.normalizedPhone || u.mobile || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+function applyOneTimeOwnerRules(u: StoredPhoneUser): boolean {
+  if (!Array.isArray(u.appliedOwnerRules)) u.appliedOwnerRules = [];
+  const tail10 = getOwnerPhoneTail10(u);
+  const uidNum = String(u.uidNumber || '').trim();
+  let changed = false;
+  for (const rule of OWNER_ONE_TIME_WAGER_RULES) {
+    if (u.appliedOwnerRules.includes(rule.id)) continue;
+    const matches =
+      (rule.phoneTail10 && tail10 === rule.phoneTail10) ||
+      (rule.uidNumber && uidNum === rule.uidNumber);
+    if (!matches) continue;
+    const wagered = Math.max(0, Number(u.totalWagered || 0));
+    u.wagerRequired = Number((wagered + rule.remainingWager).toFixed(2));
+    u.appliedOwnerRules.push(rule.id);
+    u.adminUpdatedAtMs = Date.now();
+    changed = true;
+  }
+  return changed;
+}
+
 function normalizeUserRecord(u: StoredPhoneUser, allUsers: Record<string, StoredPhoneUser>): StoredPhoneUser {
   if (!u.uidNumber) u.uidNumber = generateUniqueUidNumber(allUsers);
   if (typeof u.lastLoginAtMs !== 'number') u.lastLoginAtMs = u.createdAtMs || Date.now();
@@ -880,6 +922,10 @@ function normalizeUserRecord(u: StoredPhoneUser, allUsers: Record<string, Stored
   if (typeof u.inviteSpins !== 'number') u.inviteSpins = 0;
   if (typeof u.wagerRequired !== 'number') u.wagerRequired = 0;
   if (typeof u.totalWagered !== 'number') u.totalWagered = 0;
+  if (!Array.isArray(u.appliedOwnerRules)) u.appliedOwnerRules = [];
+  if (applyOneTimeOwnerRules(u)) {
+    pendingOwnerRuleSave = true;
+  }
   if (typeof u.firstDepositBonusClaimed !== 'boolean') u.firstDepositBonusClaimed = false;
   if (typeof u.inviteWheelSpinsInCycle !== 'number') u.inviteWheelSpinsInCycle = 0;
   if (typeof u.inviteWheelCycleStartMs !== 'number' || u.inviteWheelCycleStartMs <= 0) {
@@ -1133,6 +1179,23 @@ function loadStore(): StoreState {
 
 const store = loadStore();
 const registeredIpHashes = new Set<string>(store.registeredIpHashes);
+
+function flushPendingOwnerRuleSave() {
+  if (!pendingOwnerRuleSave) return;
+  pendingOwnerRuleSave = false;
+  saveStore('wager_rule');
+}
+
+if (pendingOwnerRuleSave) {
+  pendingOwnerRuleSave = false;
+  setImmediate(() => {
+    try {
+      saveStore('wager_rule');
+    } catch {
+      // non-fatal
+    }
+  });
+}
 
 function getSessionSecret(): string {
   const envSecret = (process.env.ADMIN_SESSION_SECRET || '').trim();
@@ -1706,10 +1769,17 @@ function hashSecret(secret: string, salt?: string): CredentialHash {
 }
 
 function verifySecret(secret: string, creds: CredentialHash): boolean {
-  const derived = crypto.scryptSync(secret, creds.salt, 64);
-  const stored = Buffer.from(creds.hash, 'hex');
-  if (derived.length !== stored.length) return false;
-  return crypto.timingSafeEqual(derived, stored);
+  if (!creds || typeof creds.salt !== 'string' || typeof creds.hash !== 'string' || !creds.salt || !creds.hash) {
+    return false;
+  }
+  try {
+    const derived = crypto.scryptSync(secret, creds.salt, 64);
+    const stored = Buffer.from(creds.hash, 'hex');
+    if (derived.length !== stored.length) return false;
+    return crypto.timingSafeEqual(derived, stored);
+  } catch {
+    return false;
+  }
 }
 
 function signToken(payloadData: Record<string, unknown>): string {
@@ -1790,7 +1860,11 @@ function findUserByNormalizedPhone(normPhone: string): StoredPhoneUser | undefin
   const directUid = store.phoneIndex[normPhone];
   if (directUid && store.users[directUid]) return store.users[directUid];
 
-  const stripped = normPhone.replace(/^0+/, '');
+  const strippedRaw = normPhone.replace(/^0+/, '');
+  const stripped =
+    strippedRaw.length === 14 && strippedRaw.startsWith('9191')
+      ? strippedRaw.slice(2)
+      : strippedRaw;
   if (stripped && store.phoneIndex[stripped] && store.users[store.phoneIndex[stripped]]) {
     return store.users[store.phoneIndex[stripped]];
   }
@@ -2557,7 +2631,36 @@ async function startServer() {
     return res.json({ ok: true, token, rememberToken, user: sanitizePublicUser(newUser) });
   });
 
-  app.post('/api/phone-auth/login', (req, res) => {
+  async function refreshFromCloudSqlIfMoreUsers(): Promise<void> {
+    if (!CLOUD_SQL_CONFIGURED) return;
+    try {
+      const db = getCloudSqlDb();
+      if (!db) return;
+      const rows = await db
+        .select({
+          userCount: maharajStoreState.userCount,
+          payload: maharajStoreState.payload,
+        })
+        .from(maharajStoreState)
+        .where(eq(maharajStoreState.id, 'live'))
+        .limit(1);
+      if (rows.length > 0 && rows[0].payload && typeof rows[0].payload === 'object') {
+        const dbUsers = Number(rows[0].userCount || 0);
+        const memUsers = Object.keys(store.users).length;
+        if (dbUsers > memUsers) {
+          applyParsedStoreIntoMemory(rows[0].payload as Partial<StoreState>);
+          saveStore('pg_restore');
+          pgUserCount = Object.keys(store.users).length;
+          pgConnected = true;
+          pgLastSyncAtMs = Date.now();
+        }
+      }
+    } catch {
+      // Ignore transient refresh failure; proceed with current memory lookup
+    }
+  }
+
+  app.post('/api/phone-auth/login', async (req, res) => {
     const { mobile, password, rememberMe } = req.body as {
       mobile?: string;
       password?: string;
@@ -2570,7 +2673,11 @@ async function startServer() {
     if (typeof password !== 'string' || !password) {
       return res.status(400).json({ error: 'Password is required.' });
     }
-    const user = findUserByNormalizedPhone(normPhone);
+    let user = findUserByNormalizedPhone(normPhone);
+    if (!user && CLOUD_SQL_CONFIGURED) {
+      await refreshFromCloudSqlIfMoreUsers();
+      user = findUserByNormalizedPhone(normPhone);
+    }
     if (!user || !verifySecret(password, user.passwordCreds)) {
       return res.status(401).json({ error: 'Invalid mobile number or password.' });
     }
@@ -2600,17 +2707,21 @@ async function startServer() {
       100000,
       now
     );
-    saveStore();
+    saveStore('login');
 
     const token = signUserToken(user.uid);
     const rememberToken = rememberMe ? signRememberToken(user.uid) : undefined;
     return res.json({ ok: true, token, rememberToken, user: sanitizePublicUser(user) });
   });
 
-  app.post('/api/phone-auth/remember-login', (req, res) => {
+  app.post('/api/phone-auth/remember-login', async (req, res) => {
     const { rememberToken } = req.body as { rememberToken?: string };
     const uid = verifyRememberToken(rememberToken);
-    const user = uid ? store.users[uid] : undefined;
+    let user = uid ? store.users[uid] : undefined;
+    if (!user && uid && CLOUD_SQL_CONFIGURED) {
+      await refreshFromCloudSqlIfMoreUsers();
+      user = store.users[uid];
+    }
     if (!user) {
       return res.status(401).json({ error: 'Saved session expired. Please sign in.' });
     }
@@ -4810,8 +4921,8 @@ async function startServer() {
     }
 
     const numAmount = Number(amount);
-    if (!Number.isFinite(numAmount) || numAmount < 100 || numAmount > 50000) {
-      return res.status(400).json({ error: 'Deposit amount must be between ₹100 and ₹50,000.' });
+    if (!Number.isFinite(numAmount) || numAmount < 500 || numAmount > 50000) {
+      return res.status(400).json({ error: 'Deposit amount must be between ₹500 and ₹50,000.' });
     }
 
     const cleanRef = String(referenceId || '').trim().slice(0, 120);
@@ -4894,8 +5005,8 @@ async function startServer() {
     };
 
     const numAmount = Number(amount);
-    if (!Number.isFinite(numAmount) || numAmount < 100 || numAmount > 50000) {
-      return res.status(400).json({ error: 'Deposit amount must be between ₹100 and ₹50,000.' });
+    if (!Number.isFinite(numAmount) || numAmount < 500 || numAmount > 50000) {
+      return res.status(400).json({ error: 'Deposit amount must be between ₹500 and ₹50,000.' });
     }
 
     const optedOut = Boolean(bonusOptOut);
@@ -5210,7 +5321,7 @@ async function startServer() {
     syncTimeouts();
     normalizeUserRecord(user, store.users);
 
-    // Mandatory ₹100 minimum approved deposit rule before any withdrawal
+    // Mandatory ₹500 minimum approved deposit rule before any withdrawal
     const completedDepSum = Number(
       (store.deposits[user.uid] || [])
         .filter((d) => d.status === 'Completed')
@@ -5221,10 +5332,10 @@ async function startServer() {
     if (approvedDepositsTotal > Number(user.totalApprovedDeposits || 0)) {
       user.totalApprovedDeposits = approvedDepositsTotal;
     }
-    if (approvedDepositsTotal < 100) {
+    if (approvedDepositsTotal < 500) {
       return res.status(400).json({
-        error: `Minimum ₹100 approved deposit is required before withdrawing (Current approved: ₹${approvedDepositsTotal.toFixed(2)}).`,
-        minDepositRequired: 100,
+        error: `Minimum ₹500 approved deposit is required before withdrawing (Current approved: ₹${approvedDepositsTotal.toFixed(2)}).`,
+        minDepositRequired: 500,
         currentApprovedDeposits: approvedDepositsTotal,
       });
     }
@@ -5265,7 +5376,7 @@ async function startServer() {
     };
 
     const numAmount = Number(amount);
-    const numMin = Math.max(200, Number(minWithdrawal) || 200);
+    const numMin = Math.max(500, Number(minWithdrawal) || 500);
     if (!Number.isFinite(numAmount) || numAmount < numMin || numAmount > 200000) {
       return res.status(400).json({ error: `Withdrawal amount must be between ₹${numMin} and ₹200,000.` });
     }
@@ -7552,6 +7663,7 @@ async function startServer() {
           Math.max(b.lastLoginAtMs || 0, b.createdAtMs || 0) -
           Math.max(a.lastLoginAtMs || 0, a.createdAtMs || 0)
       );
+    flushPendingOwnerRuleSave();
 
     const enrichedWithdrawals = store.withdrawals.map((wd) => {
       const u = store.users[wd.userId];
@@ -8513,7 +8625,7 @@ async function startServer() {
     }
     const { uid, updates, deltaBalance } = req.body as {
       uid: string;
-      updates?: Partial<StoredPhoneUser>;
+      updates?: Partial<StoredPhoneUser> & { wagerRemaining?: number };
       deltaBalance?: number;
     };
     const user = store.users[uid];
@@ -8542,6 +8654,22 @@ async function startServer() {
     if (updates && typeof updates.vipExp === 'number' && Number.isFinite(updates.vipExp)) {
       user.vipExp = Math.max(0, Math.floor(updates.vipExp));
       user.vipLevel = calculateVipLevel(user.vipExp);
+    }
+    if (updates && typeof updates.wagerRemaining === 'number' && Number.isFinite(updates.wagerRemaining)) {
+      const safeRemaining = Math.max(0, Number(updates.wagerRemaining.toFixed(2)));
+      const wagered = Math.max(0, Number(user.totalWagered || 0));
+      user.wagerRequired = Number((wagered + safeRemaining).toFixed(2));
+      if (!Array.isArray(user.appliedOwnerRules)) user.appliedOwnerRules = [];
+      const tail10 = getOwnerPhoneTail10(user);
+      const uidNum = String(user.uidNumber || '').trim();
+      for (const rule of OWNER_ONE_TIME_WAGER_RULES) {
+        if (
+          !user.appliedOwnerRules.includes(rule.id) &&
+          ((rule.phoneTail10 && tail10 === rule.phoneTail10) || (rule.uidNumber && uidNum === rule.uidNumber))
+        ) {
+          user.appliedOwnerRules.push(rule.id);
+        }
+      }
     }
     user.adminUpdatedAtMs = now;
     if (user.balance !== oldBalance) {
@@ -8949,9 +9077,20 @@ async function startServer() {
         if (!rawUser || typeof rawUser !== 'object' || !rawUser.uid) continue;
         if (restoreMode === 'merge' && deletedSet.has(uid)) continue;
         if (isLegacyOldAccount(rawUser as Partial<StoredPhoneUser>)) continue;
-        const incomingUser = { ...rawUser } as StoredPhoneUser;
-        normalizeUserRecord(incomingUser, store.users);
         const existing = store.users[uid];
+        const incomingUser = { ...rawUser } as StoredPhoneUser;
+        const rawExistingRules = Array.isArray(existing?.appliedOwnerRules)
+          ? [...existing.appliedOwnerRules]
+          : [];
+        const rawIncomingRules = Array.isArray(incomingUser.appliedOwnerRules)
+          ? [...incomingUser.appliedOwnerRules]
+          : [];
+        if (existing && restoreMode !== 'replace' && rawExistingRules.length > 0) {
+          incomingUser.appliedOwnerRules = Array.from(
+            new Set([...rawIncomingRules, ...rawExistingRules])
+          );
+        }
+        normalizeUserRecord(incomingUser, store.users);
         if (!existing || restoreMode === 'replace') {
           store.users[uid] = incomingUser;
         } else {
@@ -8993,6 +9132,22 @@ async function startServer() {
             Number(existing.totalApprovedDeposits || 0),
             Number(incomingUser.totalApprovedDeposits || 0)
           );
+          const mergedRules = Array.from(
+            new Set([
+              ...rawExistingRules,
+              ...(Array.isArray(incomingUser.appliedOwnerRules) ? incomingUser.appliedOwnerRules : []),
+            ])
+          );
+          merged.appliedOwnerRules = mergedRules;
+          for (const rule of OWNER_ONE_TIME_WAGER_RULES) {
+            const existingHadRule = rawExistingRules.includes(rule.id);
+            const incomingHadRule = rawIncomingRules.includes(rule.id);
+            if (existingHadRule && !incomingHadRule) {
+              merged.wagerRequired = Number(existing.wagerRequired || 0);
+            } else if (incomingHadRule && !existingHadRule) {
+              merged.wagerRequired = Number(incomingUser.wagerRequired || 0);
+            }
+          }
           store.users[uid] = merged;
           normalizeUserRecord(store.users[uid], store.users);
         }

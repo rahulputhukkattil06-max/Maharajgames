@@ -38,7 +38,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { getRedirectResult, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut, User } from 'firebase/auth';
 import {
   AdminLiveBetEntry,
   AdminLiveSummary,
@@ -241,6 +241,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
   const [editBalance, setEditBalance] = useState('');
   const [editDeltaAmount, setEditDeltaAmount] = useState('');
   const [editVipExp, setEditVipExp] = useState('');
+  const [editWagerRemaining, setEditWagerRemaining] = useState('');
   const [editSaving, setEditSaving] = useState(false);
   const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
 
@@ -426,6 +427,29 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
         setCloudRecoveryDone(false);
       }
     });
+    void getRedirectResult(auth)
+      .then((res) => {
+        if (!res?.user) return;
+        if (res.user.email?.toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+          const msg = `Signed in as ${res.user.email || 'unknown'}. Please switch to ${BOOTSTRAPPED_ADMIN_EMAIL} to connect Firestore backups.`;
+          setCloudSyncError(msg);
+          setBannerNotice({ type: 'error', text: msg });
+        } else {
+          setCloudSyncError(null);
+          setBannerNotice({
+            type: 'success',
+            text: `Connected ${res.user.email} to Firestore permanent storage.`,
+          });
+        }
+      })
+      .catch((err) => {
+        const code = (err as { code?: string })?.code || '';
+        if (code && code !== 'auth/null-user') {
+          const msg = err instanceof Error ? err.message : 'Google redirect sign-in failed.';
+          setCloudSyncError(msg);
+          setBannerNotice({ type: 'error', text: msg });
+        }
+      });
     return unsub;
   }, []);
 
@@ -1177,25 +1201,58 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
 
   restoreFromFirestoreRef.current = handleRestoreFromFirestore;
 
+  const formatGoogleAuthError = (err: unknown): string => {
+    const code = (err as { code?: string })?.code || '';
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    if (code === 'auth/unauthorized-domain') {
+      return `Google Sign-In is blocked on "${host}" because it is not listed in Firebase Console → Authentication → Settings → Authorized domains. Add "${host}" there or open your AI Studio app URL.`;
+    }
+    if (code === 'auth/popup-blocked') {
+      return 'Popup was blocked by your browser. Allow popups for this site or tap "Redirect Login" below.';
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return 'Google Sign-In window closed before finishing. Try again or tap "Redirect Login".';
+    }
+    if (code === 'auth/operation-not-supported-in-this-environment' || code === 'auth/web-storage-unsupported') {
+      return 'This browser blocked popup cookies. Tap "Redirect Login" or open in Chrome.';
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'Network error contacting Google Sign-In. Check your internet connection and retry.';
+    }
+    return err instanceof Error ? err.message : 'Google sign-in cancelled or blocked.';
+  };
+
   const handleGoogleConnect = async () => {
+    setCloudSyncError(null);
     try {
       const res = await signInWithPopup(auth, googleProvider);
       if (res.user.email?.toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
-        setBannerNotice({
-          type: 'error',
-          text: `Signed in as ${res.user.email || 'unknown'}. Please sign in with ${BOOTSTRAPPED_ADMIN_EMAIL} to access Firestore cloud backups.`,
-        });
+        await signOut(auth).catch(() => undefined);
+        const msg = `Signed in as ${res.user.email || 'unknown'}. Signed out — please pick ${BOOTSTRAPPED_ADMIN_EMAIL} to connect Firestore backups.`;
+        setCloudSyncError(msg);
+        setBannerNotice({ type: 'error', text: msg });
       } else {
+        setCloudSyncError(null);
         setBannerNotice({
           type: 'success',
           text: `Connected ${res.user.email} to Firestore permanent storage.`,
         });
       }
     } catch (err) {
-      setBannerNotice({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Google sign-in cancelled or blocked.',
-      });
+      const msg = formatGoogleAuthError(err);
+      setCloudSyncError(msg);
+      setBannerNotice({ type: 'error', text: msg });
+    }
+  };
+
+  const handleGoogleRedirectConnect = async () => {
+    setCloudSyncError(null);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      const msg = formatGoogleAuthError(err);
+      setCloudSyncError(msg);
+      setBannerNotice({ type: 'error', text: msg });
     }
   };
 
@@ -3250,14 +3307,23 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {!isGoogleOwnerReady ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleGoogleConnect()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer shadow-xs"
-                    >
-                      <Cloud className="w-3.5 h-3.5" />
-                      Connect Google Backup
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handleGoogleConnect()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer shadow-xs"
+                      >
+                        <Cloud className="w-3.5 h-3.5" />
+                        Connect Google Backup
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleGoogleRedirectConnect()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-blue-300 text-blue-700 hover:bg-blue-50 text-[10px] font-bold cursor-pointer"
+                      >
+                        Redirect Login
+                      </button>
+                    </>
                   ) : (
                     <>
                       <button
@@ -3672,7 +3738,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                             </span>
                             <span
                               className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                (w.totalApprovedDeposits ?? 0) >= 100
+                                (w.totalApprovedDeposits ?? 0) >= 500
                                   ? 'bg-emerald-100 text-emerald-700'
                                   : 'bg-red-100 text-red-700'
                               }`}
@@ -4010,6 +4076,14 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                                 setEditBalance(String(u.balance));
                                 setEditDeltaAmount('');
                                 setEditVipExp(String(u.vipExp || 0));
+                                setEditWagerRemaining(
+                                  String(
+                                    Math.max(
+                                      0,
+                                      Number(((u.wagerRequired || 0) - (u.totalWagered || 0)).toFixed(2))
+                                    )
+                                  )
+                                );
                               }}
                               className="px-2 py-1 rounded bg-slate-50 border border-slate-300 text-blue-700 hover:bg-blue-50 font-semibold cursor-pointer"
                             >
@@ -4709,6 +4783,14 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                               setEditBalance(String(u.balance));
                               setEditDeltaAmount('');
                               setEditVipExp(String(u.vipExp || 0));
+                              setEditWagerRemaining(
+                                String(
+                                  Math.max(
+                                    0,
+                                    Number(((u.wagerRequired || 0) - (u.totalWagered || 0)).toFixed(2))
+                                  )
+                                )
+                              );
                             }}
                             className="p-1.5 rounded bg-slate-50 border border-slate-300 text-blue-700 hover:bg-blue-50 cursor-pointer"
                             title="Edit balance / VIP EXP"
@@ -5079,7 +5161,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                           </div>
                           <div className="text-[10px] font-mono text-slate-600">
                             Bal: ₹{(w.userBalance ?? 0).toLocaleString()} ·{' '}
-                            <span className={(w.totalApprovedDeposits ?? 0) >= 100 ? 'text-emerald-700 font-bold' : 'text-red-600 font-bold'}>
+                            <span className={(w.totalApprovedDeposits ?? 0) >= 500 ? 'text-emerald-700 font-bold' : 'text-red-600 font-bold'}>
                               Dep: ₹{(w.totalApprovedDeposits ?? 0).toLocaleString()}
                             </span>
                           </div>
@@ -6016,6 +6098,22 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-sm font-mono text-slate-900"
                 />
               </div>
+              <div>
+                <label className="block text-xs text-slate-600 mb-1">
+                  Remaining Withdrawal Wager (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={editWagerRemaining}
+                  onChange={(e) => setEditWagerRemaining(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-sm font-mono font-bold text-slate-900"
+                />
+                <div className="mt-1 text-[11px] text-slate-500">
+                  Shown on Withdrawal page; every game bet deducts from this automatically. (Total wagered: ₹{Number(editingUser.totalWagered || 0).toFixed(2)})
+                </div>
+              </div>
               <button
                 type="button"
                 disabled={editSaving}
@@ -6033,7 +6131,13 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                     setBannerNotice({ type: 'error', text: 'Enter a valid non-negative balance.' });
                     return;
                   }
+                  const parsedWager = Number(editWagerRemaining);
+                  if (editWagerRemaining.trim() !== '' && (!Number.isFinite(parsedWager) || parsedWager < 0)) {
+                    setBannerNotice({ type: 'error', text: 'Enter a valid non-negative remaining wager.' });
+                    return;
+                  }
                   const exactBalance = Number(Math.max(0, parsedBal).toFixed(2));
+                  const exactWagerRemaining = Number(Math.max(0, Number.isFinite(parsedWager) ? parsedWager : 0).toFixed(2));
                   setEditSaving(true);
                   try {
                     const resp = await fetch('/api/admin/phone-user-update', {
@@ -6047,6 +6151,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                         updates: {
                           balance: exactBalance,
                           vipExp: Math.max(0, Math.floor(Number(editVipExp) || 0)),
+                          wagerRemaining: exactWagerRemaining,
                         },
                       }),
                     });
@@ -6060,7 +6165,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                     setEditingUser(null);
                     setBannerNotice({
                       type: 'success',
-                      text: `Updated ${targetName} wallet to exact ₹${exactBalance.toFixed(2)} (was ₹${oldBal.toFixed(2)}).`,
+                      text: `Updated ${targetName} wallet to exact ₹${exactBalance.toFixed(2)} (was ₹${oldBal.toFixed(2)}) · Remaining wager ₹${exactWagerRemaining.toFixed(2)}.`,
                     });
                     await loadAdminData();
                     if (isGoogleOwnerReady) {
