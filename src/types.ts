@@ -600,7 +600,7 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   baseMiningReward: 50,
   miningCycleHours: 6,
   referralBonus: 0,
-  minWithdrawal: 200,
+  minWithdrawal: 100,
   boostMinReward: 1,
   boostMaxReward: 5,
   dailyBoostLimit: 3,

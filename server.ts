@@ -5376,7 +5376,7 @@ async function startServer() {
     };
 
     const numAmount = Number(amount);
-    const numMin = Math.max(200, Number(minWithdrawal) || 200);
+    const numMin = Math.max(100, Number(minWithdrawal) || 100);
     if (!Number.isFinite(numAmount) || numAmount < numMin || numAmount > 200000) {
       return res.status(400).json({ error: `Withdrawal amount must be between ₹${numMin} and ₹200,000.` });
     }

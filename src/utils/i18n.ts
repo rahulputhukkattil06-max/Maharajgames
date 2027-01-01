@@ -285,7 +285,7 @@ const EN_COPY: I18nCopy = {
         step: 4,
         title: '4. How to Withdraw',
         body: [
-          'Open Wallet -> Withdraw, bind your payout method (Bank Card, UPI ID, or USDT), ensure at least ₹500 in approved deposits, enter an amount (minimum ₹200), and submit.',
+          'Open Wallet -> Withdraw, bind your payout method (Bank Card, UPI ID, or USDT), ensure at least ₹500 in approved deposits (first-time unlock; afterwards you can deposit ₹100+), enter an amount (minimum ₹100), and submit.',
           'Complete any active wager requirement displayed on the withdrawal card before submitting.',
           'Withdrawals are usually credited within 10–30 minutes (up to 24 hours maximum for bank issues). Contact Telegram @maharajgamessupport for any payout support.',
         ],
@@ -498,7 +498,7 @@ const HI_COPY: I18nCopy = {
         step: 4,
         title: '4. निकासी (Withdraw) कैसे करें',
         body: [
-          'वॉलेट -> निकासी में जाएं, अपना एक स्थायी भुगतान माध्यम (बैंक कार्ड, UPI ID या USDT) बाइंड करें, कम से कम ₹500 स्वीकृत डिपॉजिट सुनिश्चित करें और न्यूनतम ₹200 राशि दर्ज करें।',
+          'वॉलेट -> निकासी में जाएं, अपना एक स्थायी भुगतान माध्यम (बैंक कार्ड, UPI ID या USDT) बाइंड करें, पहली बार निकासी अनलॉक करने हेतु कम से कम ₹500 स्वीकृत डिपॉजिट सुनिश्चित करें (उसके बाद ₹100+ डिपॉजिट कर सकते हैं) और न्यूनतम ₹100 राशि दर्ज करें।',
           'निकासी करने से पहले सक्रिय वेजर (बेटिंग) शर्त पूरी करना आवश्यक है।',
           'निकासी 10–30 मिनट के भीतर क्रेडिट हो जाती है (बैंक देरी पर अधिकतम 24 घंटे)। सहायता के लिए टेलीग्राम @maharajgamessupport से जुड़ें।',
         ],

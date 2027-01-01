@@ -574,9 +574,9 @@ export function WalletPage({
     }
 
     const numAmount = Number(wdAmount);
-    const minWithdraw = 200;
+    const minWithdraw = 100;
     if (!Number.isFinite(numAmount) || numAmount < minWithdraw || numAmount > 200000) {
-      setError('Withdrawal amount must be between ₹200.00 and ₹200,000.00.');
+      setError('Withdrawal amount must be between ₹100.00 and ₹200,000.00.');
       return;
     }
     if (numAmount > user.balance) {
@@ -1076,7 +1076,7 @@ export function WalletPage({
                 <span>Deposit Rules &amp; Bonus Tiers</span>
               </div>
               <p>
-                Deposits are usually credited within <strong className="text-slate-900">1–5 minutes</strong>. Minimum ₹500 total successful deposit unlocks withdrawals. Bonus tiers:{' '}
+                Deposits are usually credited within <strong className="text-slate-900">1–5 minutes</strong>. First-time ₹500 total approved deposit unlocks withdrawals; after that, you can deposit ₹100 or any amount. Bonus tiers:{' '}
                 <strong className="text-slate-900 tabular-nums">
                   ₹100→+₹28 · ₹200→+₹56 · ₹300→+₹80 · ₹500→+₹100 · ₹1K→+₹200 · ₹2K→+₹350 · ₹3K→+₹500 · ₹5K→+₹1,250
                 </strong>
@@ -1686,7 +1686,7 @@ export function WalletPage({
               <span className="absolute left-4 top-1/2 -translate-y-1/2 font-bold text-[#EE5D52] text-base">₹</span>
               <input
                 type="number"
-                min={200}
+                min={100}
                 max={200000}
                 step="0.01"
                 required
@@ -1777,7 +1777,7 @@ export function WalletPage({
                 <span className="text-[#EE5D52] text-[10px] mt-1">◆</span>
                 <span>
                   Withdrawal amount range{' '}
-                  <span className="text-[#EE5D52] font-mono">₹200.00-₹200,000.00</span>
+                  <span className="text-[#EE5D52] font-mono">₹100.00-₹200,000.00</span>
                 </span>
               </div>
               <div className="flex items-start gap-2">
@@ -1982,8 +1982,8 @@ export function WalletPage({
                 Withdrawal Verification Required
               </h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                To verify your payout channel and unlock instant withdrawals, a minimum deposit of{' '}
-                <strong className="text-[#EA580C] font-mono">₹500.00</strong> is required first.
+                To verify your payout channel and unlock withdrawals, a minimum of{' '}
+                <strong className="text-[#EA580C] font-mono">₹500.00</strong> in approved deposits is required first. After unlocking, you can deposit ₹100 or any amount.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-3 pt-1">
