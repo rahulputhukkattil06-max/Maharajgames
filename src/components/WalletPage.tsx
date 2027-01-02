@@ -12,7 +12,6 @@ import {
   CreditCard,
   History,
   Lock,
-  PlayCircle,
   Plus,
   QrCode,
   RefreshCw,
@@ -852,31 +851,6 @@ export function WalletPage({
       {/* ======================================================= */}
       {subTab === 'deposit' && !checkoutOpen && (
         <form onSubmit={handleOpenCheckout} className="space-y-5">
-          {/* Separate Christmas Deposit Video Guide (with AI voice) */}
-          <div className="rounded-2xl overflow-hidden border border-amber-300/70 bg-[#101c16] text-white shadow-md">
-            <div className="px-4 py-2.5 flex items-center justify-between gap-2 border-b border-amber-400/20">
-              <div className="flex items-center gap-2 min-w-0">
-                <PlayCircle className="w-4 h-4 text-amber-300 shrink-0" />
-                <span className="text-xs font-bold tracking-tight truncate">
-                  Christmas Deposit Guide (With Voice)
-                </span>
-              </div>
-              <span className="text-[11px] font-medium text-amber-200 whitespace-nowrap shrink-0">
-                UPI · USDT · Bonus
-              </span>
-            </div>
-            <video
-              controls
-              playsInline
-              preload="metadata"
-              poster="/src/assets/images/xmas_deposit_scene_1_1798076141070.jpg"
-              className="w-full aspect-video bg-black block"
-            >
-              <source src="/assets/videos/deposit_guide_xmas.mp4" type="video/mp4" />
-              Your browser does not support video playback.
-            </video>
-          </div>
-
           {paymentConfig.razorpayEnabled ? (
             <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-r from-[#064E3B] via-[#047857] to-[#0D9488] text-white border border-emerald-400/50 shadow-lg flex items-center justify-between gap-3">
               <div className="space-y-1 min-w-0">
