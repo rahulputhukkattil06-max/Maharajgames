@@ -261,7 +261,7 @@ export function SelfServicePage({
                     )}
                     {item.key === 'wd' && (
                       <p>
-                        Minimum ₹500 approved deposit is required to unlock withdrawals. Approved withdrawals usually credit within <strong>10–30 minutes</strong> (up to <strong>24 hours maximum</strong> if a bank issue occurs). Any issue? Contact Telegram{' '}
+                        Starting today, all members (including previously deposited accounts) need a minimum ₹500 approved deposit to unlock withdrawals first; afterwards, you can deposit ₹100 or any amount. Approved withdrawals usually credit within <strong>10–30 minutes</strong> (up to <strong>24 hours maximum</strong> if a bank issue occurs). Any issue? Contact Telegram{' '}
                         <a href={supportUrl} target="_blank" rel="noopener noreferrer" className="text-[#EA580C] font-bold underline">
                           {supportId}
                         </a>.

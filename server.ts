@@ -244,6 +244,8 @@ interface StoredPhoneUser {
   dailyBetAmount?: number;
   statsDateStr?: string;
   totalApprovedDeposits?: number;
+  withdrawUnlockDeposits?: number;
+  approvedDepositsOverride?: boolean;
   qualifyingInviteDepositsCount?: number;
   qualifiedForInviterBonus?: boolean;
   qualifiedValidSubordinate?: boolean;
@@ -608,6 +610,7 @@ function creditApprovedDeposit(
   user.balanceUpdatedAtMs = now;
   user.adminUpdatedAtMs = now;
   user.totalApprovedDeposits = Number(((user.totalApprovedDeposits || 0) + dep.amount).toFixed(2));
+  user.withdrawUnlockDeposits = Number(((user.withdrawUnlockDeposits || 0) + dep.amount).toFixed(2));
   user.dailyDepositAmount = Number(((user.dailyDepositAmount || 0) + dep.amount).toFixed(2));
   user.weeklyDepositAmount = Number(((user.weeklyDepositAmount || 0) + dep.amount).toFixed(2));
 
@@ -944,6 +947,7 @@ function normalizeUserRecord(u: StoredPhoneUser, allUsers: Record<string, Stored
   if (typeof u.dailyBetAmount !== 'number') u.dailyBetAmount = 0;
   if (typeof u.statsDateStr !== 'string') u.statsDateStr = '';
   if (typeof u.totalApprovedDeposits !== 'number') u.totalApprovedDeposits = 0;
+  if (typeof u.withdrawUnlockDeposits !== 'number') u.withdrawUnlockDeposits = 0;
   if (typeof u.qualifyingInviteDepositsCount !== 'number') u.qualifyingInviteDepositsCount = 0;
   if (typeof u.dailyGiftLastDate !== 'string') u.dailyGiftLastDate = '';
   if (!Array.isArray(u.giftClaims)) u.giftClaims = [];
@@ -1055,12 +1059,14 @@ function loadStore(): StoreState {
           continue;
         }
         normalizeUserRecord(users[key], users);
-        // Backfill totalApprovedDeposits from historical completed deposits if unset
-        const depSum = (parsed.deposits?.[key] || [])
-          .filter((d) => d.status === 'Completed')
-          .reduce((acc, d) => acc + (d.amount || 0), 0);
-        if ((users[key].totalApprovedDeposits || 0) < depSum) {
-          users[key].totalApprovedDeposits = Number(depSum.toFixed(2));
+        // Backfill totalApprovedDeposits from historical completed deposits unless owner manually overrode it
+        if (!users[key].approvedDepositsOverride) {
+          const depSum = (parsed.deposits?.[key] || [])
+            .filter((d) => d.status === 'Completed')
+            .reduce((acc, d) => acc + (d.amount || 0), 0);
+          if ((users[key].totalApprovedDeposits || 0) < depSum) {
+            users[key].totalApprovedDeposits = Number(depSum.toFixed(2));
+          }
         }
       }
       const loadedCfg: StoredPlatformPaymentConfig = {
@@ -2974,7 +2980,7 @@ async function startServer() {
         .toFixed(2)
     );
     let healed = settledOnLoad.length > 0;
-    if (completedDepSum > Number(userObj.totalApprovedDeposits || 0)) {
+    if (!userObj.approvedDepositsOverride && completedDepSum > Number(userObj.totalApprovedDeposits || 0)) {
       userObj.totalApprovedDeposits = completedDepSum;
       healed = true;
     }
@@ -4758,11 +4764,10 @@ async function startServer() {
       const completedDepSum = userDeposits
         .filter((d) => d.status === 'Completed')
         .reduce((acc, d) => acc + Number(d.amount || 0), 0);
-      const approvedDepositsTotal = Math.max(
-        Number(user.totalApprovedDeposits || 0),
-        completedDepSum
-      );
-      if (approvedDepositsTotal > Number(user.totalApprovedDeposits || 0)) {
+      const approvedDepositsTotal = user.approvedDepositsOverride
+        ? Number(user.totalApprovedDeposits || 0)
+        : Math.max(Number(user.totalApprovedDeposits || 0), completedDepSum);
+      if (!user.approvedDepositsOverride && approvedDepositsTotal > Number(user.totalApprovedDeposits || 0)) {
         user.totalApprovedDeposits = Number(approvedDepositsTotal.toFixed(2));
       }
       if (approvedDepositsTotal < minDepositReq) {
@@ -5321,22 +5326,25 @@ async function startServer() {
     syncTimeouts();
     normalizeUserRecord(user, store.users);
 
-    // Mandatory ₹500 minimum approved deposit rule before any withdrawal
+    // Mandatory ₹500 approved deposit rule from today onwards (applies to all members, including already-deposited accounts)
     const completedDepSum = Number(
       (store.deposits[user.uid] || [])
         .filter((d) => d.status === 'Completed')
         .reduce((acc, d) => acc + Number(d.amount || 0), 0)
         .toFixed(2)
     );
-    const approvedDepositsTotal = Math.max(Number(user.totalApprovedDeposits || 0), completedDepSum);
-    if (approvedDepositsTotal > Number(user.totalApprovedDeposits || 0)) {
+    const approvedDepositsTotal = user.approvedDepositsOverride
+      ? Number(user.totalApprovedDeposits || 0)
+      : Math.max(Number(user.totalApprovedDeposits || 0), completedDepSum);
+    if (!user.approvedDepositsOverride && approvedDepositsTotal > Number(user.totalApprovedDeposits || 0)) {
       user.totalApprovedDeposits = approvedDepositsTotal;
     }
-    if (approvedDepositsTotal < 500) {
+    const unlockDeposits = Number(user.withdrawUnlockDeposits || 0);
+    if (unlockDeposits < 500) {
       return res.status(400).json({
-        error: `Minimum ₹500 approved deposit is required before withdrawing (Current approved: ₹${approvedDepositsTotal.toFixed(2)}).`,
+        error: `Minimum ₹500 approved deposit (starting today) is required to unlock withdrawals for all members (Current progress: ₹${unlockDeposits.toFixed(2)} / ₹500.00).`,
         minDepositRequired: 500,
-        currentApprovedDeposits: approvedDepositsTotal,
+        currentApprovedDeposits: unlockDeposits,
       });
     }
 
@@ -7687,6 +7695,7 @@ async function startServer() {
         userMobile: wd.userMobile || u?.mobile || wd.userEmail || '',
         userBalance: u ? Number(u.balance || 0) : 0,
         totalApprovedDeposits: u ? Number(u.totalApprovedDeposits || 0) : 0,
+        withdrawUnlockDeposits: u ? Number(u.withdrawUnlockDeposits || 0) : 0,
         methodType: parsedMethod,
         accountOrAddress: parsedAccount,
         bankName: wd.bankName || matchedBen?.bankName || '',
@@ -8495,6 +8504,157 @@ async function startServer() {
     return res.json({ ok: true, deposit: dep, user: sanitizePublicUser(user) });
   });
 
+  app.post('/api/admin/deposit-update', (req, res) => {
+    if (!verifyAdminToken(req.headers.authorization)) {
+      return res.status(401).json({ error: 'Unauthorized admin session.' });
+    }
+    const { depositId, userId, newAmount, adjustBalance } = req.body as {
+      depositId?: string;
+      userId?: string;
+      newAmount?: number;
+      adjustBalance?: boolean;
+    };
+    if (!depositId || !userId) {
+      return res.status(400).json({ error: 'depositId and userId are required.' });
+    }
+    const parsedNew = Number(newAmount);
+    if (!Number.isFinite(parsedNew) || parsedNew < 0 || parsedNew > 500000) {
+      return res.status(400).json({ error: 'Enter a valid deposit amount (0 to 500,000).' });
+    }
+    const userDeposits = store.deposits[userId] || [];
+    const dep = userDeposits.find((d) => d.id === depositId);
+    const user = store.users[userId];
+    if (!dep || !user) {
+      return res.status(404).json({ error: 'Deposit record or member not found.' });
+    }
+
+    normalizeUserRecord(user, store.users);
+    const now = Date.now();
+    const oldAmount = Number(dep.amount || 0);
+    const oldTotalCredited = Number(dep.totalCredited || oldAmount);
+    const nextAmount = Number(parsedNew.toFixed(2));
+    const deltaAmount = Number((nextAmount - oldAmount).toFixed(2));
+    const nextBonus = dep.bonusOptOut ? 0 : nextAmount === 0 ? 0 : Number(dep.bonusAmount || 0);
+    const nextTotalCredited = Number((nextAmount + nextBonus).toFixed(2));
+    const deltaCredited = Number((nextTotalCredited - oldTotalCredited).toFixed(2));
+
+    dep.amount = nextAmount;
+    dep.bonusAmount = nextBonus;
+    dep.totalCredited = nextTotalCredited;
+    dep.adminNote = `Owner updated amount: ₹${oldAmount.toFixed(2)} → ₹${nextAmount.toFixed(2)}`;
+
+    const matchingTx = (store.transactions[userId] || []).find((t) => t.id === dep.id);
+    if (matchingTx) {
+      matchingTx.amount = nextTotalCredited;
+      matchingTx.description = `${dep.method} (${dep.channel}) ₹${nextAmount}${
+        nextBonus > 0 ? ` + ₹${nextBonus} Deposit Bonus` : ''
+      } — ${dep.status} (Edited by Owner)`;
+    }
+
+    if (dep.status === 'Completed') {
+      user.totalApprovedDeposits = Number(
+        Math.max(0, Number(user.totalApprovedDeposits || 0) + deltaAmount).toFixed(2)
+      );
+      if (Number(user.withdrawUnlockDeposits || 0) > 0 || deltaAmount > 0) {
+        user.withdrawUnlockDeposits = Number(
+          Math.max(0, Number(user.withdrawUnlockDeposits || 0) + deltaAmount).toFixed(2)
+        );
+      }
+      user.approvedDepositsOverride = true;
+      if (adjustBalance && deltaCredited !== 0) {
+        const oldBal = Number(user.balance || 0);
+        user.balance = Number(Math.max(0, oldBal + deltaCredited).toFixed(2));
+        user.balanceUpdatedAtMs = now;
+        store.transactions[userId] = prune365Days(
+          [
+            {
+              id: `adj_${now}_${Math.random().toString(36).slice(2, 6)}`,
+              userId,
+              type: 'Admin Adjustment',
+              amount: Number((user.balance - oldBal).toFixed(2)),
+              status: 'Completed',
+              description: `Owner edited deposit ₹${oldAmount.toFixed(2)} → ₹${nextAmount.toFixed(2)} (Wallet ₹${oldBal.toFixed(2)} → ₹${user.balance.toFixed(2)})`,
+              walletAddress: dep.referenceId || '',
+              txHash: dep.referenceId || '',
+              createdAtMs: now,
+            },
+            ...(store.transactions[userId] || []),
+          ],
+          100000,
+          now
+        );
+      }
+    }
+
+    user.adminUpdatedAtMs = now;
+    saveStore('admin_update');
+    return res.json({ ok: true, deposit: dep, user: sanitizePublicUser(user) });
+  });
+
+  app.post('/api/admin/deposit-delete', (req, res) => {
+    if (!verifyAdminToken(req.headers.authorization)) {
+      return res.status(401).json({ error: 'Unauthorized admin session.' });
+    }
+    const { depositId, userId, adjustBalance } = req.body as {
+      depositId?: string;
+      userId?: string;
+      adjustBalance?: boolean;
+    };
+    if (!depositId || !userId) {
+      return res.status(400).json({ error: 'depositId and userId are required.' });
+    }
+    const userDeposits = store.deposits[userId] || [];
+    const idx = userDeposits.findIndex((d) => d.id === depositId);
+    const user = store.users[userId];
+    if (idx === -1 || !user) {
+      return res.status(404).json({ error: 'Deposit record or member not found.' });
+    }
+
+    normalizeUserRecord(user, store.users);
+    const now = Date.now();
+    const [removed] = userDeposits.splice(idx, 1);
+    store.deposits[userId] = userDeposits;
+    store.transactions[userId] = (store.transactions[userId] || []).filter((t) => t.id !== depositId);
+
+    if (removed.status === 'Completed') {
+      user.totalApprovedDeposits = Number(
+        Math.max(0, Number(user.totalApprovedDeposits || 0) - Number(removed.amount || 0)).toFixed(2)
+      );
+      user.withdrawUnlockDeposits = Number(
+        Math.max(0, Number(user.withdrawUnlockDeposits || 0) - Number(removed.amount || 0)).toFixed(2)
+      );
+      user.approvedDepositsOverride = true;
+      if (adjustBalance && Number(removed.totalCredited || 0) > 0) {
+        const oldBal = Number(user.balance || 0);
+        const deduct = Number(removed.totalCredited || 0);
+        user.balance = Number(Math.max(0, oldBal - deduct).toFixed(2));
+        user.balanceUpdatedAtMs = now;
+        store.transactions[userId] = prune365Days(
+          [
+            {
+              id: `adj_${now}_${Math.random().toString(36).slice(2, 6)}`,
+              userId,
+              type: 'Admin Adjustment',
+              amount: Number((user.balance - oldBal).toFixed(2)),
+              status: 'Completed',
+              description: `Owner removed deposit ₹${Number(removed.amount || 0).toFixed(2)} (Wallet ₹${oldBal.toFixed(2)} → ₹${user.balance.toFixed(2)})`,
+              walletAddress: removed.referenceId || '',
+              txHash: removed.referenceId || '',
+              createdAtMs: now,
+            },
+            ...(store.transactions[userId] || []),
+          ],
+          100000,
+          now
+        );
+      }
+    }
+
+    user.adminUpdatedAtMs = now;
+    saveStore('admin_update');
+    return res.json({ ok: true, removedId: depositId, user: sanitizePublicUser(user) });
+  });
+
   app.post('/api/admin/payment-config', (req, res) => {
     if (!verifyAdminToken(req.headers.authorization)) {
       return res.status(401).json({ error: 'Unauthorized admin session.' });
@@ -8623,10 +8783,11 @@ async function startServer() {
     if (!verifyAdminToken(req.headers.authorization)) {
       return res.status(401).json({ error: 'Unauthorized admin session.' });
     }
-    const { uid, updates, deltaBalance } = req.body as {
+    const { uid, updates, deltaBalance, deltaApprovedDeposits } = req.body as {
       uid: string;
       updates?: Partial<StoredPhoneUser> & { wagerRemaining?: number };
       deltaBalance?: number;
+      deltaApprovedDeposits?: number;
     };
     const user = store.users[uid];
     if (!user) return res.status(404).json({ error: 'User not found.' });
@@ -8670,6 +8831,30 @@ async function startServer() {
           user.appliedOwnerRules.push(rule.id);
         }
       }
+    }
+    if (typeof deltaApprovedDeposits === 'number') {
+      if (!Number.isFinite(deltaApprovedDeposits) || deltaApprovedDeposits === 0) {
+        return res.status(400).json({ error: 'Enter a valid non-zero deposit adjustment amount.' });
+      }
+      user.totalApprovedDeposits = Number(
+        Math.max(0, Number(user.totalApprovedDeposits || 0) + deltaApprovedDeposits).toFixed(2)
+      );
+      user.withdrawUnlockDeposits = Number(
+        Math.max(0, Number(user.withdrawUnlockDeposits || 0) + deltaApprovedDeposits).toFixed(2)
+      );
+      user.approvedDepositsOverride = true;
+    } else if (
+      updates &&
+      typeof updates.totalApprovedDeposits === 'number' &&
+      Number.isFinite(updates.totalApprovedDeposits)
+    ) {
+      if (updates.totalApprovedDeposits < 0) {
+        return res.status(400).json({ error: 'Enter a valid non-negative approved deposit total.' });
+      }
+      const nextDepVal = Number(Math.max(0, updates.totalApprovedDeposits).toFixed(2));
+      user.totalApprovedDeposits = nextDepVal;
+      user.withdrawUnlockDeposits = nextDepVal;
+      user.approvedDepositsOverride = true;
     }
     user.adminUpdatedAtMs = now;
     if (user.balance !== oldBalance) {
@@ -9128,10 +9313,34 @@ async function startServer() {
             merged.referredBy,
             keepIncoming ? existing.referredBy : incomingUser.referredBy
           );
-          merged.totalApprovedDeposits = Math.max(
-            Number(existing.totalApprovedDeposits || 0),
-            Number(incomingUser.totalApprovedDeposits || 0)
-          );
+          const existingOverrodeDep = Boolean(existing.approvedDepositsOverride);
+          const incomingOverrodeDep = Boolean(incomingUser.approvedDepositsOverride);
+          if (incomingOverrodeDep && !existingOverrodeDep) {
+            merged.totalApprovedDeposits = Number(incomingUser.totalApprovedDeposits || 0);
+            merged.withdrawUnlockDeposits = Number(incomingUser.withdrawUnlockDeposits || 0);
+            merged.approvedDepositsOverride = true;
+          } else if (existingOverrodeDep && !incomingOverrodeDep) {
+            merged.totalApprovedDeposits = Number(existing.totalApprovedDeposits || 0);
+            merged.withdrawUnlockDeposits = Number(existing.withdrawUnlockDeposits || 0);
+            merged.approvedDepositsOverride = true;
+          } else if (incomingOverrodeDep && existingOverrodeDep) {
+            merged.totalApprovedDeposits = Number(
+              (keepIncoming ? incomingUser.totalApprovedDeposits : existing.totalApprovedDeposits) || 0
+            );
+            merged.withdrawUnlockDeposits = Number(
+              (keepIncoming ? incomingUser.withdrawUnlockDeposits : existing.withdrawUnlockDeposits) || 0
+            );
+            merged.approvedDepositsOverride = true;
+          } else {
+            merged.totalApprovedDeposits = Math.max(
+              Number(existing.totalApprovedDeposits || 0),
+              Number(incomingUser.totalApprovedDeposits || 0)
+            );
+            merged.withdrawUnlockDeposits = Math.max(
+              Number(existing.withdrawUnlockDeposits || 0),
+              Number(incomingUser.withdrawUnlockDeposits || 0)
+            );
+          }
           const mergedRules = Array.from(
             new Set([
               ...rawExistingRules,

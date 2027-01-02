@@ -362,6 +362,8 @@ export interface UserProfile {
   dailyBetAmount?: number;
   statsDateStr?: string;
   totalApprovedDeposits?: number;
+  withdrawUnlockDeposits?: number;
+  approvedDepositsOverride?: boolean;
   qualifyingInviteDepositsCount?: number;
   validSubordinatesCount?: number;
   points?: number;
@@ -456,6 +458,7 @@ export interface WithdrawalRequest {
   userMobile?: string;
   userBalance?: number;
   totalApprovedDeposits?: number;
+  withdrawUnlockDeposits?: number;
   amount: number;
   walletAddress: string;
   methodType?: 'BANK CARD' | 'UPI' | 'USDT' | string;

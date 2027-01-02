@@ -242,8 +242,18 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
   const [editDeltaAmount, setEditDeltaAmount] = useState('');
   const [editVipExp, setEditVipExp] = useState('');
   const [editWagerRemaining, setEditWagerRemaining] = useState('');
+  const [editApprovedDep, setEditApprovedDep] = useState('');
+  const [editDepDelta, setEditDepDelta] = useState('');
   const [editSaving, setEditSaving] = useState(false);
   const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
+
+  // Edit / Remove individual deposit modal
+  const [editingDeposit, setEditingDeposit] = useState<DepositRecord | null>(null);
+  const [editDepositAmount, setEditDepositAmount] = useState('');
+  const [editDepositAdjustWallet, setEditDepositAdjustWallet] = useState(false);
+  const [deletingDeposit, setDeletingDeposit] = useState<DepositRecord | null>(null);
+  const [deleteDepositAdjustWallet, setDeleteDepositAdjustWallet] = useState(false);
+  const [depositActionSaving, setDepositActionSaving] = useState(false);
 
   // Manual add / restore missing member modal
   const [showAddMember, setShowAddMember] = useState(false);
@@ -3738,12 +3748,12 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                             </span>
                             <span
                               className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                (w.totalApprovedDeposits ?? 0) >= 500
+                                (w.withdrawUnlockDeposits ?? 0) >= 500
                                   ? 'bg-emerald-100 text-emerald-700'
                                   : 'bg-red-100 text-red-700'
                               }`}
                             >
-                              Dep: ₹{(w.totalApprovedDeposits ?? 0).toLocaleString()}
+                              Unlock: ₹{(w.withdrawUnlockDeposits ?? 0).toLocaleString()}/500 (Total: ₹{(w.totalApprovedDeposits ?? 0).toLocaleString()})
                             </span>
                           </div>
                           <div className="text-xs font-mono text-slate-600">
@@ -4084,6 +4094,8 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                                     )
                                   )
                                 );
+                                setEditApprovedDep(String(Math.max(0, Number(u.totalApprovedDeposits || 0))));
+                                setEditDepDelta('');
                               }}
                               className="px-2 py-1 rounded bg-slate-50 border border-slate-300 text-blue-700 hover:bg-blue-50 font-semibold cursor-pointer"
                             >
@@ -4791,6 +4803,8 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                                   )
                                 )
                               );
+                              setEditApprovedDep(String(Math.max(0, Number(u.totalApprovedDeposits || 0))));
+                              setEditDepDelta('');
                             }}
                             className="p-1.5 rounded bg-slate-50 border border-slate-300 text-blue-700 hover:bg-blue-50 cursor-pointer"
                             title="Edit balance / VIP EXP"
@@ -5076,26 +5090,53 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                         )}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        {dep.status === 'Pending' ? (
-                          <div className="inline-flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => void resolveDeposit(dep, 'Approved')}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer"
-                            >
-                              Success (Credit ₹{dep.totalCredited})
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void resolveDeposit(dep, 'Rejected')}
-                              className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold cursor-pointer"
-                            >
-                              Reject
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-slate-500">{dep.adminNote || 'Resolved'}</span>
-                        )}
+                        <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                          {dep.status === 'Pending' ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void resolveDeposit(dep, 'Approved')}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer"
+                              >
+                                Success (Credit ₹{dep.totalCredited})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void resolveDeposit(dep, 'Rejected')}
+                                className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold cursor-pointer"
+                              >
+                                Reject
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-slate-500 mr-1">{dep.adminNote || 'Resolved'}</span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingDeposit(dep);
+                              setEditDepositAmount(String(dep.amount));
+                              setEditDepositAdjustWallet(false);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 border border-slate-300 text-blue-700 font-semibold cursor-pointer"
+                            title="Edit deposit amount"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>Edit ₹</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeletingDeposit(dep);
+                              setDeleteDepositAdjustWallet(false);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-semibold cursor-pointer"
+                            title="Remove deposit"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Remove</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -5161,8 +5202,8 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                           </div>
                           <div className="text-[10px] font-mono text-slate-600">
                             Bal: ₹{(w.userBalance ?? 0).toLocaleString()} ·{' '}
-                            <span className={(w.totalApprovedDeposits ?? 0) >= 500 ? 'text-emerald-700 font-bold' : 'text-red-600 font-bold'}>
-                              Dep: ₹{(w.totalApprovedDeposits ?? 0).toLocaleString()}
+                            <span className={(w.withdrawUnlockDeposits ?? 0) >= 500 ? 'text-emerald-700 font-bold' : 'text-red-600 font-bold'}>
+                              Unlock: ₹{(w.withdrawUnlockDeposits ?? 0).toLocaleString()}/500 · Total: ₹{(w.totalApprovedDeposits ?? 0).toLocaleString()}
                             </span>
                           </div>
                           <div className="text-[10px] font-mono text-slate-400">
@@ -5900,7 +5941,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
       {/* EDIT USER MODAL */}
       {editingUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
-          <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-2xl">
+          <div className="max-w-md w-full max-h-[90vh] overflow-y-auto bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="font-bold text-slate-900">
@@ -6114,6 +6155,157 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                   Shown on Withdrawal page; every game bet deducts from this automatically. (Total wagered: ₹{Number(editingUser.totalWagered || 0).toFixed(2)})
                 </div>
               </div>
+              <div className="border-t border-slate-100 pt-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Approved Deposit Total (₹)
+                  </label>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                      Number(editingUser.withdrawUnlockDeposits || 0) >= 500
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-red-100 text-red-700'
+                    }`}
+                  >
+                    Unlock: ₹{Number(editingUser.withdrawUnlockDeposits || 0).toLocaleString()}/500 · Total: ₹{Number(editingUser.totalApprovedDeposits || 0).toLocaleString()} ·{' '}
+                    {Number(editingUser.withdrawUnlockDeposits || 0) >= 500 ? 'Unlocked' : 'Locked'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    value={editDepDelta}
+                    onChange={(e) => setEditDepDelta(e.target.value)}
+                    placeholder="Amount to add / less"
+                    className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-mono font-semibold text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    disabled={editSaving}
+                    onClick={async () => {
+                      const d = Number(editDepDelta);
+                      if (!Number.isFinite(d) || d <= 0) {
+                        setBannerNotice({ type: 'error', text: 'Enter a positive deposit amount to add.' });
+                        return;
+                      }
+                      setEditSaving(true);
+                      try {
+                        const resp = await fetch('/api/admin/phone-user-update', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+                          body: JSON.stringify({ uid: editingUser.uid, deltaApprovedDeposits: Number(d.toFixed(2)) }),
+                        });
+                        const resJson = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string; user?: UserProfile };
+                        if (!resp.ok || !resJson.ok || !resJson.user) {
+                          setBannerNotice({ type: 'error', text: resJson.error || 'Failed to add deposit amount.' });
+                          return;
+                        }
+                        setEditingUser(resJson.user);
+                        setEditApprovedDep(String(Number(resJson.user.totalApprovedDeposits || 0)));
+                        setEditDepDelta('');
+                        setBannerNotice({
+                          type: 'success',
+                          text: `Added +₹${d.toFixed(2)} to ${resJson.user.fullName} approved deposits (Now ₹${Number(resJson.user.totalApprovedDeposits || 0).toFixed(2)}).`,
+                        });
+                        await loadAdminData();
+                        if (isGoogleOwnerReady) void syncToFirestoreRef.current(true);
+                      } finally {
+                        setEditSaving(false);
+                      }
+                    }}
+                    className="px-2.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    + Add
+                  </button>
+                  <button
+                    type="button"
+                    disabled={editSaving}
+                    onClick={async () => {
+                      const d = Number(editDepDelta);
+                      if (!Number.isFinite(d) || d <= 0) {
+                        setBannerNotice({ type: 'error', text: 'Enter a positive deposit amount to remove/less.' });
+                        return;
+                      }
+                      setEditSaving(true);
+                      try {
+                        const resp = await fetch('/api/admin/phone-user-update', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+                          body: JSON.stringify({ uid: editingUser.uid, deltaApprovedDeposits: -Number(d.toFixed(2)) }),
+                        });
+                        const resJson = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string; user?: UserProfile };
+                        if (!resp.ok || !resJson.ok || !resJson.user) {
+                          setBannerNotice({ type: 'error', text: resJson.error || 'Failed to reduce deposit amount.' });
+                          return;
+                        }
+                        setEditingUser(resJson.user);
+                        setEditApprovedDep(String(Number(resJson.user.totalApprovedDeposits || 0)));
+                        setEditDepDelta('');
+                        setBannerNotice({
+                          type: 'success',
+                          text: `Reduced -₹${d.toFixed(2)} from ${resJson.user.fullName} approved deposits (Now ₹${Number(resJson.user.totalApprovedDeposits || 0).toFixed(2)}).`,
+                        });
+                        await loadAdminData();
+                        if (isGoogleOwnerReady) void syncToFirestoreRef.current(true);
+                      } finally {
+                        setEditSaving(false);
+                      }
+                    }}
+                    className="px-2.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    - Less
+                  </button>
+                  <button
+                    type="button"
+                    disabled={editSaving}
+                    onClick={async () => {
+                      setEditSaving(true);
+                      try {
+                        const resp = await fetch('/api/admin/phone-user-update', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+                          body: JSON.stringify({ uid: editingUser.uid, updates: { totalApprovedDeposits: 0 } }),
+                        });
+                        const resJson = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string; user?: UserProfile };
+                        if (!resp.ok || !resJson.ok || !resJson.user) {
+                          setBannerNotice({ type: 'error', text: resJson.error || 'Failed to reset deposit amount.' });
+                          return;
+                        }
+                        setEditingUser(resJson.user);
+                        setEditApprovedDep('0');
+                        setEditDepDelta('');
+                        setBannerNotice({
+                          type: 'success',
+                          text: `Removed approved deposit total for ${resJson.user.fullName} (set to ₹0.00).`,
+                        });
+                        await loadAdminData();
+                        if (isGoogleOwnerReady) void syncToFirestoreRef.current(true);
+                      } finally {
+                        setEditSaving(false);
+                      }
+                    }}
+                    className="px-2.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    title="Reset approved deposit total to ₹0"
+                  >
+                    ₹0
+                  </button>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-500 mb-1">
+                    Or Set Exact Approved Deposit Total (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={editApprovedDep}
+                    onChange={(e) => setEditApprovedDep(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-300 text-sm font-mono font-bold text-slate-900"
+                  />
+                </div>
+              </div>
               <button
                 type="button"
                 disabled={editSaving}
@@ -6123,6 +6315,14 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                     setBannerNotice({
                       type: 'error',
                       text: `Click "+ Add Money" or "- Deduct" for ₹${pendingDelta.toFixed(2)} first, or clear the adjustment box before saving an exact balance.`,
+                    });
+                    return;
+                  }
+                  const pendingDepDelta = Number(editDepDelta);
+                  if (editDepDelta.trim() !== '' && Number.isFinite(pendingDepDelta) && pendingDepDelta > 0) {
+                    setBannerNotice({
+                      type: 'error',
+                      text: `Click "+ Add" or "- Less" for deposit ₹${pendingDepDelta.toFixed(2)} first, or clear the deposit adjustment box.`,
                     });
                     return;
                   }
@@ -6136,8 +6336,16 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                     setBannerNotice({ type: 'error', text: 'Enter a valid non-negative remaining wager.' });
                     return;
                   }
+                  const parsedDep = Number(editApprovedDep);
+                  if (editApprovedDep.trim() !== '' && (!Number.isFinite(parsedDep) || parsedDep < 0)) {
+                    setBannerNotice({ type: 'error', text: 'Enter a valid non-negative approved deposit total.' });
+                    return;
+                  }
                   const exactBalance = Number(Math.max(0, parsedBal).toFixed(2));
                   const exactWagerRemaining = Number(Math.max(0, Number.isFinite(parsedWager) ? parsedWager : 0).toFixed(2));
+                  const exactApprovedDep = Number(Math.max(0, Number.isFinite(parsedDep) ? parsedDep : 0).toFixed(2));
+                  const depositChanged =
+                    Math.abs(exactApprovedDep - Number(editingUser.totalApprovedDeposits || 0)) >= 0.005;
                   setEditSaving(true);
                   try {
                     const resp = await fetch('/api/admin/phone-user-update', {
@@ -6152,12 +6360,13 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                           balance: exactBalance,
                           vipExp: Math.max(0, Math.floor(Number(editVipExp) || 0)),
                           wagerRemaining: exactWagerRemaining,
+                          ...(depositChanged ? { totalApprovedDeposits: exactApprovedDep } : {}),
                         },
                       }),
                     });
                     const d = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
                     if (!resp.ok || !d.ok) {
-                      setBannerNotice({ type: 'error', text: d.error || 'Failed to update balance.' });
+                      setBannerNotice({ type: 'error', text: d.error || 'Failed to update member.' });
                       return;
                     }
                     const targetName = editingUser.fullName;
@@ -6165,7 +6374,7 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                     setEditingUser(null);
                     setBannerNotice({
                       type: 'success',
-                      text: `Updated ${targetName} wallet to exact ₹${exactBalance.toFixed(2)} (was ₹${oldBal.toFixed(2)}) · Remaining wager ₹${exactWagerRemaining.toFixed(2)}.`,
+                      text: `Updated ${targetName}: wallet ₹${exactBalance.toFixed(2)} (was ₹${oldBal.toFixed(2)}) · Approved Deposit ₹${exactApprovedDep.toFixed(2)} · Remaining wager ₹${exactWagerRemaining.toFixed(2)}.`,
                     });
                     await loadAdminData();
                     if (isGoogleOwnerReady) {
@@ -6177,9 +6386,182 @@ export function AdminPage({ onReloadPublicData }: AdminPageProps) {
                 }}
                 className="w-full py-3 rounded-xl royal-blue-gradient text-white font-bold text-xs cursor-pointer shadow disabled:opacity-50"
               >
-                {editSaving
-                  ? 'Saving...'
-                  : `Save Exact Balance (₹${Number(Math.max(0, Number(editBalance) || 0).toFixed(2)).toLocaleString()})`}
+                {editSaving ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT DEPOSIT AMOUNT MODAL */}
+      {editingDeposit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
+          <div className="max-w-sm w-full bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-slate-900">Edit Deposit Amount</h3>
+                <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+                  {editingDeposit.userName || 'Member'} (UID {editingDeposit.userUidNumber}) · {editingDeposit.status}
+                </p>
+              </div>
+              <button type="button" onClick={() => setEditingDeposit(null)} className="cursor-pointer">
+                <X className="w-4 h-4 text-slate-500 hover:text-slate-900" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  New Deposit Amount (₹) — was ₹{Number(editingDeposit.amount || 0).toFixed(2)}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={editDepositAmount}
+                  onChange={(e) => setEditDepositAmount(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-sm font-mono font-bold text-slate-900"
+                />
+              </div>
+              {editingDeposit.status === 'Completed' && (
+                <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={editDepositAdjustWallet}
+                    onChange={(e) => setEditDepositAdjustWallet(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>Also adjust member&apos;s wallet balance by the difference</span>
+                </label>
+              )}
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditingDeposit(null)}
+                  className="py-2.5 rounded-xl bg-slate-100 border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={depositActionSaving}
+                  onClick={async () => {
+                    const nextAmt = Number(editDepositAmount);
+                    if (!Number.isFinite(nextAmt) || nextAmt < 0) {
+                      setBannerNotice({ type: 'error', text: 'Enter a valid non-negative deposit amount.' });
+                      return;
+                    }
+                    setDepositActionSaving(true);
+                    try {
+                      const resp = await fetch('/api/admin/deposit-update', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+                        body: JSON.stringify({
+                          depositId: editingDeposit.id,
+                          userId: editingDeposit.userId,
+                          newAmount: Number(nextAmt.toFixed(2)),
+                          adjustBalance: editDepositAdjustWallet,
+                        }),
+                      });
+                      const d = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+                      if (!resp.ok || !d.ok) {
+                        setBannerNotice({ type: 'error', text: d.error || 'Failed to update deposit.' });
+                        return;
+                      }
+                      const oldAmt = editingDeposit.amount;
+                      const mName = editingDeposit.userName || 'Member';
+                      setEditingDeposit(null);
+                      setBannerNotice({
+                        type: 'success',
+                        text: `Updated deposit for ${mName}: ₹${oldAmt.toFixed(2)} → ₹${nextAmt.toFixed(2)}.`,
+                      });
+                      await loadAdminData();
+                      if (isGoogleOwnerReady) void syncToFirestoreRef.current(true);
+                    } finally {
+                      setDepositActionSaving(false);
+                    }
+                  }}
+                  className="py-2.5 rounded-xl royal-blue-gradient text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                >
+                  {depositActionSaving ? 'Saving...' : 'Save Amount'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* REMOVE DEPOSIT CONFIRMATION MODAL */}
+      {deletingDeposit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
+          <div className="max-w-sm w-full bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-900">Remove Deposit?</h3>
+              <button type="button" onClick={() => setDeletingDeposit(null)} className="cursor-pointer">
+                <X className="w-4 h-4 text-slate-500 hover:text-slate-900" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Remove deposit of <strong className="font-mono text-slate-900">₹{Number(deletingDeposit.amount || 0).toFixed(2)}</strong> for{' '}
+              <strong>{deletingDeposit.userName || 'Member'}</strong> (UID {deletingDeposit.userUidNumber})?
+              {deletingDeposit.status === 'Completed' && ' This will also subtract it from their approved deposit total.'}
+            </p>
+            {deletingDeposit.status === 'Completed' && (
+              <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer bg-rose-50 p-3 rounded-xl border border-rose-200">
+                <input
+                  type="checkbox"
+                  checked={deleteDepositAdjustWallet}
+                  onChange={(e) => setDeleteDepositAdjustWallet(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  Also deduct <strong className="font-mono">₹{Number(deletingDeposit.totalCredited || deletingDeposit.amount || 0).toFixed(2)}</strong> from member&apos;s wallet balance
+                </span>
+              </label>
+            )}
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeletingDeposit(null)}
+                className="py-2.5 rounded-xl bg-slate-100 border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={depositActionSaving}
+                onClick={async () => {
+                  setDepositActionSaving(true);
+                  try {
+                    const resp = await fetch('/api/admin/deposit-delete', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+                      body: JSON.stringify({
+                        depositId: deletingDeposit.id,
+                        userId: deletingDeposit.userId,
+                        adjustBalance: deleteDepositAdjustWallet,
+                      }),
+                    });
+                    const d = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+                    if (!resp.ok || !d.ok) {
+                      setBannerNotice({ type: 'error', text: d.error || 'Failed to remove deposit.' });
+                      return;
+                    }
+                    const amt = deletingDeposit.amount;
+                    const mName = deletingDeposit.userName || 'Member';
+                    setDeletingDeposit(null);
+                    setBannerNotice({
+                      type: 'success',
+                      text: `Removed ₹${amt.toFixed(2)} deposit for ${mName}.`,
+                    });
+                    await loadAdminData();
+                    if (isGoogleOwnerReady) void syncToFirestoreRef.current(true);
+                  } finally {
+                    setDepositActionSaving(false);
+                  }
+                }}
+                className="py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+              >
+                {depositActionSaving ? 'Removing...' : 'Remove Deposit'}
               </button>
             </div>
           </div>

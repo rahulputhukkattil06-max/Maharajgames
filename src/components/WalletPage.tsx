@@ -249,8 +249,8 @@ export function WalletPage({
     }
   }, [boundByMethod, wdMethod]);
 
-  const totalApprovedDep = Number(user.totalApprovedDeposits || 0);
-  const withdrawUnlocked = totalApprovedDep >= 500;
+  const unlockDeposits = Number(user.withdrawUnlockDeposits || 0);
+  const withdrawUnlocked = unlockDeposits >= 500;
 
   // Detect & log when a member clicks Deposit so Admin sees it live
   const notifyDepositClick = async () => {
@@ -1076,7 +1076,7 @@ export function WalletPage({
                 <span>Deposit Rules &amp; Bonus Tiers</span>
               </div>
               <p>
-                Deposits are usually credited within <strong className="text-slate-900">1–5 minutes</strong>. First-time ₹500 total approved deposit unlocks withdrawals; after that, you can deposit ₹100 or any amount. Bonus tiers:{' '}
+                Deposits are usually credited within <strong className="text-slate-900">1–5 minutes</strong>. Starting today, all members (including previously deposited accounts) need ₹500 in approved deposits to unlock withdrawals first; after that, you can deposit ₹100 or any amount. Bonus tiers:{' '}
                 <strong className="text-slate-900 tabular-nums">
                   ₹100→+₹28 · ₹200→+₹56 · ₹300→+₹80 · ₹500→+₹100 · ₹1K→+₹200 · ₹2K→+₹350 · ₹3K→+₹500 · ₹5K→+₹1,250
                 </strong>
@@ -1982,9 +1982,12 @@ export function WalletPage({
                 Withdrawal Verification Required
               </h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                To verify your payout channel and unlock withdrawals, a minimum of{' '}
-                <strong className="text-[#EA580C] font-mono">₹500.00</strong> in approved deposits is required first. After unlocking, you can deposit ₹100 or any amount.
+                Starting today, all members (including accounts with earlier deposits) need{' '}
+                <strong className="text-[#EA580C] font-mono">₹500.00</strong> in new approved deposits to unlock withdrawals. After unlocking, you can deposit ₹100 or any amount.
               </p>
+              <div className="text-[11px] font-mono font-bold text-slate-700 bg-amber-50 border border-amber-200 rounded-lg py-1.5 px-3 inline-block">
+                Progress: ₹{unlockDeposits.toFixed(2)} / ₹500.00
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-3 pt-1">
               <button
